@@ -27,15 +27,33 @@
  */
 import fs from 'node:fs';
 import vm from 'node:vm';
+import path from 'node:path';
+import { resolvePluginDir, describeDir, failFast } from './_lib/_resolve-plugin-dir.mjs';
 
-const HOST = 'C:/Users/Administrator/.dsh/profiles/node_modules/@dsh-local/confirm-panel/index.js';
-const CLIENT = 'C:/Users/Administrator/.dsh/profiles/node_modules/@dsh-local/confirm-panel-client/lib/client.js';
+// 🔴 2026-10-07 [gen30] 面板两半边的路径不再写死旧位置：改走共享解析器。
+//    旧写法写死 `profiles\node_modules\@dsh-local\confirm-panel*`；插件切成 bundle 之后，
+//    重启后真正在跑的是 bundle 那份 ⇒ 不修就变成"校验旧拷贝"（假绿）。
+//    ⚠️ 这两个插件**不写 last-mount.json** ⇒ 解析器走"无活自报 ⇒ 默认 bundle"那一支
+//       （bundle 就是重启后会生效的那份，正是该校验的对象）。事实源会打印出来，可核。
+let RH; let RC;
+try {
+  RH = resolvePluginDir('confirm-panel', { need: ['index.js'] });
+  RC = resolvePluginDir('confirm-panel-client', { need: ['lib/client.js'] });
+} catch (error) {
+  failFast(error, '确认面板**目录解析失败**（拒绝拿旧拷贝校验）');
+}
+const HOST = path.join(RH.dir, 'index.js');
+const CLIENT = path.join(RC.dir, 'lib', 'client.js');
 const STATE = 'D:/dsh/output/confirm-state.json';
 const API = 'http://127.0.0.1:3080/confirm3/api';
 const OVERDUE_DAYS = 7;
 let bad = 0;
 const ok = (c, m) => { console.log((c ? '  ✅ ' : '  ❌ ') + m); if (!c) bad++; };
 const info = (m) => console.log('  ℹ️  ' + m);
+
+console.log('=== 事实源（读的是哪一份，看得见）===');
+console.log(describeDir(RH));
+console.log(describeDir(RC));
 
 // ── 与 host **逐字同源**的判据（改这里必须同时改 host，否则本脚本会自欺）────────────
 const DAY = 86400000;

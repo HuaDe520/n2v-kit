@@ -11,19 +11,39 @@
  *
  * 用法：node _chk-gate-rules.mjs            # 校验（任一不过 = 非零退出）
  *       node _chk-gate-rules.mjs --json     # 只输出机器可读结论
+ *
+ * ## 🔴 2026-10-07 [gen30] rules.json 不再写死旧路径（这里原来在**假绿**）
+ * 旧写法把 `rules.json` 写死成 `profiles\node_modules\@dsh-local\cost-gate\rules.json`。
+ * 插件切成 bundle 之后，**真正被读的是 bundle 那份**，而本脚本还在校验旧拷贝 ——
+ * 这是最贵的一种病：**看着绿，其实没在校验真的那份**（本项目元规则 4：假红与假绿同样有害）。
+ * 现在：目录由 `_lib/_resolve-plugin-dir.mjs` 判"哪一份是当前在用的"，
+ * 并把「事实源 + sha256」打出来 —— 谁都能核"它读的到底是哪一份"。
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { resolvePluginDir, describeDir, failFast, fileFacts, SELF_REL } from './_lib/_resolve-plugin-dir.mjs';
 
-const RULES = 'C:\\Users\\Administrator\\.dsh\\profiles\\node_modules\\@dsh-local\\cost-gate\\rules.json';
-const RECEIPT = 'D:\\dsh\\n2v-projects\\高武万族我在模拟中飞升未来\\.skills-read.json';
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const JSON_ONLY = process.argv.includes('--json');
+let R;
+try {
+  R = resolvePluginDir('cost-gate', { need: ['rules.json'] });
+} catch (error) {
+  failFast(error, '门控规则门禁**目录解析失败**（拒绝拿旧拷贝冒充校验对象）');
+}
+const RULES = path.join(R.dir, 'rules.json');
+const RECEIPT = path.join(ROOT, '.skills-read.json');
 const rows = [];
 const ok = (name, extra) => rows.push({ ok: true, name, extra });
 const bad = (name, extra) => rows.push({ ok: false, name, extra });
 const say = (s) => { if (!JSON_ONLY) console.log(s); };
 
-say(`\n=== 门控规则数据门禁 · ${path.basename(path.dirname(RULES))}/rules.json ===`);
+const RULES_FACTS = fileFacts(RULES);
+say(`\n=== 门控规则数据门禁 · ${RULES} ===`);
+say(describeDir(R));
+say(`  · 事实源 sha256=${String(RULES_FACTS.sha256).slice(0, 12)} mtime=${RULES_FACTS.mtime} size=${RULES_FACTS.size}`);
 
 let doc;
 try {
@@ -219,6 +239,51 @@ if (ng === undefined || ng === null || typeof ng !== 'object' || !Array.isArray(
     const byS = {};
     for (const it of cov.items) byS[it.s] = (byS[it.s] ?? 0) + 1;
     ok('覆盖面按门分布', JSON.stringify(byS));
+  }
+}
+
+// ── ⑥ kit/chain 镜像：同族脚本**不许两套**（本项目刚踩过 _stop-watchers.ps1 ↔ kit.ps1 的漂移）──
+//   范围＝"引用了共享解析器的那些脚本"＋解析器本身（**机械可推**，不手维护名单 —— 手维护的名单必然漂移）。
+//   判据分两档，故意不一样（免得变成"误报多的门禁"，经验 91）：
+//     · **两边都有** ⇒ 必须**逐字节相同**（硬）。这才是真事故：chain 里躺着旧版，
+//       谁"从 chain 拷回去"就把假红/假绿带回来了（本次任务就是这么来的）。
+//     · **只有项目有** ⇒ 只提示，不报红。chain 的成员是**人工按类别筛过**的（`_t30-chain.mjs` / MANIFEST.txt），
+//       一次性工具（`_t29-audit.mjs` / `_rules-json-add-volumes.mjs`）本来就不进 chain —— 它们**不在**没关系。
+//     · 解析器本身**必须两边都有**（硬）：5 个 chain 副本都要 import 它，缺了 chain 拷回去直接跑不起来。
+{
+  const CHAIN = process.env.N2V_CHAIN_DIR || 'D:\\dsh\\n2v-kit\\chain';
+  const SELF_REL_NATIVE = SELF_REL.replace(/\//g, path.sep);
+  if (!fs.existsSync(CHAIN)) {
+    ok('kit/chain 镜像一致性（跳过：chain 不在本机）', CHAIN);
+  } else {
+    const family = fs.readdirSync(ROOT, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.endsWith('.mjs'))
+      .map((e) => e.name)
+      .filter((n) => {
+        try { return fs.readFileSync(path.join(ROOT, n), 'utf8').includes(SELF_REL) } catch { return false }
+      });
+    const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+    const shared = [];      // 两边都有 ⇒ 必须一致
+    const onlyProj = [];    // 只有项目有 ⇒ 只提示
+    const drifted = [];
+    for (const f of family) {
+      const b = path.join(CHAIN, f);
+      if (!fs.existsSync(b)) { onlyProj.push(f); continue }
+      shared.push(f);
+      if (sha(path.join(ROOT, f)) !== sha(b)) drifted.push(f);
+    }
+    const selfChain = path.join(CHAIN, SELF_REL_NATIVE);
+    const selfOk = fs.existsSync(path.join(ROOT, SELF_REL_NATIVE)) && fs.existsSync(selfChain)
+      && sha(path.join(ROOT, SELF_REL_NATIVE)) === sha(selfChain);
+    if (!selfOk) {
+      bad('共享解析器两处都在且逐字节相同', `${SELF_REL} ⇒ chain 那份缺失或不同：chain 里的 5 个门禁副本 import 它，缺了从 chain 拷回去直接跑不起来`);
+    } else if (drifted.length > 0) {
+      bad('kit/chain 镜像逐字节一致（两套逻辑已漂移）',
+        `两边不同：${drifted.join(', ')} ⇒ 改了项目那份就必须同步 chain（否则"从 chain 拷回去"会把旧版带回来）`);
+    } else {
+      ok(`kit/chain 镜像一致（${shared.length} 个同族脚本 + 解析器，逐字节相同）`,
+        onlyProj.length > 0 ? `不在 chain（一次性工具，正常）：${onlyProj.join(', ')}` : shared.join(', '));
+    }
   }
 }
 
