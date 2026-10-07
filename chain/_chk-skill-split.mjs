@@ -90,7 +90,20 @@ for (const [name, cfg] of Object.entries(SKILLS)) {
   //      所以那一整段按"**已被取代**"处理，不进"必须存活"清单 —— 这是**有意的变更，不是丢失**。
   //      判据：从协议标记（②-b/③-b … 🔴）到「自动要求重读）。」为止。
   const stripProtocol = (t) => t.replace(/(②-b|③-b) 🔴[\s\S]*?自动要求重读）。/g, '【启动协议区·已在 2026-09-13 拆册时改写，见核心维护日志】');
-  const origBody = stripProtocol(origText);
+  //   ⚠️ **例外 2：重复的旧版「全局原则」（2026-10-07 gen30）**。
+  //     拆册后 `SKILL.md` 里同时躺着**两版**同名 `## 全局原则`，旧版引用的阶段号
+  //     （「阶段 5 有执行清单」「等待窗口见阶段 8.5」「见文末」）在拆册后**已不存在**，
+  //     而它排在新版**前面** ⇒ 读者先撞到过时那版（新门禁 `_chk-skill-dupe.mjs` 抓到的就是它）。
+  //     gen30 把旧版**独有的两句**（「先改资产卡，才允许改正文」/「用户偏好写 `user-profile.md`」）
+  //     并进新版，然后删掉旧版那 6 行。
+  //   ⇒ 这是**有意的去重，不是丢失**（原文仍逐字留在 `archive/SKILL-full-*.md` 与 n2v-kit git 历史里）。
+  //   ⚠️ 只对**原文**做这个替换，**不动 pool** —— 否则会把新版那 6 行也从"可匹配集合"里抹掉。
+  const stripDupPrinciples = (t) => t.replace(
+    /1\. \*\*资产先行\*\*：[\s\S]*?6\. \*\*官网为准\*\*：[^\n]*\n/,
+    // ⚠️ 替换成**空串**（不是标记行）：逐行反查会把"标记行"当成"该存活的一行"，
+    //    于是门禁自己造出一行"真丢了"（实测踩到）。空行会被 `if (!s.trim()) continue` 跳过。
+    '');
+  const origBody = stripDupPrinciples(stripProtocol(origText));
   const poolBody = stripProtocol(pool);
   const origLines = origBody.split('\n');
   const poolLines = new Set(poolBody.split('\n').map((l) => l.replace(/\s+$/, '')));

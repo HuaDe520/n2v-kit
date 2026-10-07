@@ -70,6 +70,38 @@ log(`=== 批量出片开始：${batch.jobs.length} 条（串行） ===`);
 //   实测事故：尾帧因 PowerShell 的 BOM 没生成 → 预检只记了一条提示 → H3 照样跑了一条**无尾帧**的片子
 //   （违反硬规则 1，且产物看起来"成功"，只有肉眼看画面才发现）。提示项只适合"风格建议"级问题；
 //   凡是会导致产物必须返工的（缺首帧/缺尾帧/缺对白块），一律**不提交**。
+//
+// ═══ 🔴 2026-10-07 新增：提交前的「帧数 / 字段契约」预检（治 ComfyUI 反复挂起）═══════════
+// 依据 by-scene/h3-video.md 的**规则 34** 与**规则 116** —— 真因早写在册子里，这一节把它落成机器判据。
+//   规则 34：`autoLen` 回退会去数**整段提示词** ⇒ 65 秒 ⇒ 截到 20 秒 ⇒ **480 帧**（期望 96）
+//            ⇒ 显存打满后空转。症状是「**GPU 100% 但功耗只有 37W**、显存接近满、连 /interrupt 都不响应」
+//            —— 日志里**没有 OOM、没有 Traceback**，所以过去一直被当成"玄学挂起"。
+//            同册规则 35 的实测边界：480 帧(20s) 显存爆；**266 帧(11.1s) ✅** ⇒ 单镜 **≤12s**（保守 ≤10s）。
+//   规则 116：批次 `_common` 缺关键字段 ＋ 每 job 缺 `length` ⇒ 每镜只出 2.33 秒，
+//            **而日志显示"跑成功了"**。⇒ `_common` 的字段集合本身就是一份**可机检的契约**，不全即阻断。
+// 为什么必须是硬阻断而不是警告：这两种错的产物**看起来都是"成功"**（前者挂起烧掉整晚 GPU，后者帧数不对
+//   却报 OK），等看到产物再回头，代价已经付掉了。而本节的判据全是 **0 GPU 的字段断言** ⇒ 提交前拦最便宜。
+const CONTRACT_COMMON = ['model', 'width', 'height', 'fps', 'autoLen', 'seed', 'negative'];
+const FRAME_FPS = 24;                             // 时长判据固定按 24fps 折算（H3 原生帧率）
+const MIN_FRAMES = Math.round(2.5 * FRAME_FPS);   // 60 帧 = 2.5s（下限：再短就是"每镜只出 2.33 秒"那一类）
+const MAX_FRAMES = Math.round(12 * FRAME_FPS);    // 288 帧 = 12s（上限：规则 35 实测 266 帧 ✅ / 480 帧 ❌）
+const missingCommon = CONTRACT_COMMON.filter((k) => C[k] === undefined);
+const extraCommon = Object.keys(C).filter((k) => !CONTRACT_COMMON.includes(k));
+// 只要 length 落在整数帧的闭区间 [60, 288] 内就放行 —— 边界（正好 60 / 正好 288）**不算违规**。
+let hardBlocked = 0;
+// 🧪 `VID_PRECHECK_ONLY=1` ⇒ 只跑预检、**不提交任何 GPU 任务**，退出码 0=可提交 / 2=有阻断项。
+//   为什么要有它：一个"必须真烧 GPU 才能测"的门禁没人会去测 ⇒ 反测就只能靠嘴说。有了它，坏样本能真喂进来。
+const PRECHECK_ONLY = /^(1|true|yes)$/i.test(String(process.env.VID_PRECHECK_ONLY || ''));
+if (missingCommon.length > 0) {
+  log(`🔴 _common 字段契约不完整（规则 116）：缺 [${missingCommon.join(', ')}]`);
+  log(`   期望字段集合（成功批次契约，7 个）：{ ${CONTRACT_COMMON.join(', ')} }`);
+  log(`   本批实际：{ ${Object.keys(C).join(', ')} }${extraCommon.length > 0 ? `（多出的 [${extraCommon.join(', ')}] 是无害字段，不拦）` : ''}`);
+  log(`   ⇒ 怎么改：在 ${path.basename(batchPath)} 的 "_common" 里补上 ${missingCommon.map((k) => `"${k}": …`).join(' / ')}，照成功批次 _batch-ep02-video-split.json 抄。`);
+  log(`   ⇒ 后果：本批 ${batch.jobs.length} 条**全部不提交**（缺这些字段时每镜只会出 2.33 秒，而日志会显示"跑成功"）。`);
+}
+if (C.fps !== undefined && Number(C.fps) !== FRAME_FPS) {
+  log(`⚠️ _common.fps = ${C.fps} ≠ ${FRAME_FPS}：本预检的时长判据固定按 ${FRAME_FPS}fps 折算，请自行确认 length 的口径与 fps 一致。`);
+}
 let preflightBad = 0;
 const HARD_BLOCK = new Set(['firstImage 缺失', 'lastImage 文件不存在', '⚠️ 无尾帧（仓库 L122：H3 应带 last_frame）',
   // 🔴 2026-09-13 gen21 新增（第 3 条硬阻断）
@@ -96,22 +128,64 @@ for (const job of batch.jobs) {
     else if (dm[1] !== body.dialogue) issues.push('⚠️ 「」里的台词与 dialogue 字段不一致（台词被改过）');
   }
   if (body.seed === undefined && C.seed === undefined) issues.push('⚠️ 无 seed（L36 同角色固定 seed）');
-  if (issues.length) {
+  // ② 帧数断言（规则 34 / 35）：每个 job 都必须有 length，且 2.5s ≤ length/24 ≤ 12s
+  //    判据用**合并后的 body**（= 真正提交的 payload）：length 可以来自 job、也可以来自 _common，
+  //    两处都没有才算"缺" —— 否则会误拦"整批同一个长度写在 _common 里"这种合法批次。
+  const hardIssues = [];
+  if (missingCommon.length > 0) hardIssues.push(`_common 缺 [${missingCommon.join(', ')}]（规则 116）`);
+  const L = body.length;
+  if (L === undefined || L === null) {
+    hardIssues.push('缺 length（job 与 _common 两处都没有）');
+  } else if (!Number.isInteger(L) || L <= 0) {
+    hardIssues.push(`length=${JSON.stringify(L)} 不是正整数`);
+  } else if (L < MIN_FRAMES) {
+    hardIssues.push(`length=${L} 帧 = ${(L / FRAME_FPS).toFixed(2)}s < 下限 2.5s（${MIN_FRAMES} 帧）`);
+  } else if (L > MAX_FRAMES) {
+    hardIssues.push(`length=${L} 帧 = ${(L / FRAME_FPS).toFixed(2)}s > 上限 12s（${MAX_FRAMES} 帧）${L >= 400 ? ' ← 这就是规则 34 的 480 帧形态：显存打满后空转、GPU 100% 但功耗只有 37W、/interrupt 不响应' : ''}`);
+  }
+  if (issues.length || hardIssues.length) {
     preflightBad++;
-    const blocked = issues.some((i) => HARD_BLOCK.has(i));
-    log(`预检 ${job.prefix}: ${issues.join(' | ')}${blocked ? '  🔴 阻断（缺首/尾帧＝必然返工，不提交）' : ''}`);
-    if (blocked) job.__blocked = true;
+    const blocked = hardIssues.length > 0 || issues.some((i) => HARD_BLOCK.has(i));
+    log(`预检 ${job.prefix}: ${[...hardIssues, ...issues].join(' | ')}${blocked ? '  🔴 阻断（必然返工/必然挂起，不提交）' : ''}`);
+    if (blocked) {
+      job.__blocked = true;
+      // 🆕 2026-10-07：把**阻断原因**留在 job 上，供提交循环按原因分述日志。
+      //   为什么必须分述：`__blocked` 这个名字被**两种来源**共用 ——
+      //     ① 本次预检判它不合格（缺首/尾帧、对白块、length、_common 契约…）；
+      //     ② **批次文件里作者预先标好的跳过项**（如 `_outOfPart`：这镜不在本次 --part 范围）。
+      //   旧日志对两者都写「预检未过（缺首帧/尾帧）」⇒ 对 ② 是**陈述事实错误**
+      //   （2026-10-07 实测：那 18 条 `--part` 裁剪镜的首/尾帧逐条验过**全都在**），
+      //   会把下一个人引去补一个根本不缺的帧。判据必须诚实：不知道原因，就别替它编一个。
+      job.__hardReason = [...hardIssues, ...issues.filter((i) => HARD_BLOCK.has(i))].join(' | ');
+      hardBlocked++;
+      const advice = [];
+      if (hardIssues.some((s) => s.startsWith('缺 length') || s.startsWith('length='))) advice.push(`把该 job 的 "length" 改成 ${MIN_FRAMES}~${MAX_FRAMES} 之间的整数帧（= 2.5s~12s @${FRAME_FPS}fps；按本镜实际时长 × ${FRAME_FPS} 算）`);
+      if (missingCommon.length > 0) advice.push(`在 "_common" 里补齐 ${missingCommon.join(' / ')}`);
+      if (advice.length > 0) log(`   ↳ 怎么改：${advice.join('；')}。改 ${path.basename(batchPath)} 后直接重跑本驱动，不必改代码。`);
+    }
   }
 }
 log(preflightBad ? `预检：${preflightBad} 条有提示项（硬规则级已阻断，其余不阻断）` : '预检：全部通过 ✅');
+if (PRECHECK_ONLY) {
+  log(`VID_PRECHECK_ONLY=1 ⇒ 只跑了预检，**未提交任何任务**（0 GPU）。退出码 0=全部可提交 / 2=有阻断项。`);
+  log(`预检结论：${batch.jobs.length} 条中阻断 ${hardBlocked} 条。`);
+  process.exit(hardBlocked > 0 ? 2 : 0);
+}
 
 for (const job of batch.jobs) {
   const body = { ...C, ...job };
   delete body._len;
   delete body.__blocked;
+  delete body.__hardReason;
   if (job.__blocked) {
-    log(`BLOCK ${job.prefix}  预检未过（缺首帧/尾帧）—— 已跳过提交，请先补文件再重跑`);
-    results.push({ prefix: job.prefix, ok: false, blocked: true, error: 'preflight blocked: 缺首帧/尾帧' });
+    // 🆕 2026-10-07：按**真实原因**分述（旧版对两种来源复用同一句话，对②是事实错误 —— 见上面 __hardReason）。
+    const blockWhy = job.__hardReason !== undefined
+      ? `本次预检未过：${job.__hardReason} —— 已跳过提交，请先按上面的「怎么改」修好再重跑`
+      : (job._outOfPart === true
+        ? '不在本次 --part 范围（批次文件里已预先标 __blocked，作者有意跳过）—— **不是预检失败**，别去补首/尾帧'
+        : '批次文件里已预先标 __blocked（作者有意跳过）—— **不是预检失败**');
+    log(`BLOCK ${job.prefix}  ${blockWhy}`);
+    results.push({ prefix: job.prefix, ok: false, blocked: true, error: `blocked: ${job.__hardReason !== undefined ? job.__hardReason : 'batch-file __blocked'}` });
     saveResults(results);
     continue;
   }
@@ -165,5 +239,13 @@ for (const job of batch.jobs) {
 }
 const okN = results.filter((r) => r.ok).length;
 const skipN = results.filter((r) => r.skipped).length;
-log(`=== 批量结束：成功 ${okN}/${results.length}（其中跳过已完成 ${skipN}） ===`);
+const blockedN = results.filter((r) => r.blocked).length;
+log(`=== 批量结束：成功 ${okN}/${results.length}（其中跳过已完成 ${skipN}，预检阻断 ${blockedN}） ===`);
 saveResults(results);
+// 🆕 2026-10-07：预检阻断时**非零退出**（2），让调用方（人与机器）都能一眼看出"这批没提交完"——
+//   以前恒为 0，于是「全部被预检拦下」和「全部成功」在退出码上长得一模一样（正是规则 116 的教训：
+//   "日志显示跑成功了"）。
+if (blockedN > 0) {
+  log(`退出码 2：有 ${blockedN} 条被预检阻断（**未提交**）。按上面的「怎么改」补 length / _common 后重跑。`);
+  process.exit(2);
+}

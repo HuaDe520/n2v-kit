@@ -423,6 +423,11 @@
      "f": "exp/SYSTEM-REVIEW-2026-10-07.md",
      "s": "noTrigger",
      "why": "这是一份**体检报告/重构提案**，不是按动作取用的分册 —— 它没有「做某件事之前必须读我」的触发时刻（没人会\"在做某件事之前\"需要一份体系审计）。它给出的每条结论在落地时会分别改写进对应分册或 rules.json，届时按各自的门覆盖。"
+    },
+    {
+     "f": "exp/n2v-experience-full-20261007.md",
+     "s": "noTrigger",
+     "why": "gen30 分层前的逐字快照（只供 grep 与回溯，不要求通读、不触发任何门控）—— 与 stv-experience-full-20260911.md 同类"
     }
    ]
   }
@@ -514,7 +519,11 @@
  "pitfallsParked": [
   {
    "id": "ps1-no-bom-nonascii",
-   "parked": { "to": "by-scene/handwritten-data.md（第 39 条仍在那儿）", "why": "命中只省下「把 .ps1 重写成纯 ASCII 再存一次」—— 比重发一条命令还便宜；且它是 write/edit 工具级的，改文件时几乎必然触发，噪音占比高。", "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚" },
+   "parked": {
+    "to": "by-scene/handwritten-data.md（第 39 条仍在那儿）",
+    "why": "命中只省下「把 .ps1 重写成纯 ASCII 再存一次」—— 比重发一条命令还便宜；且它是 write/edit 工具级的，改文件时几乎必然触发，噪音占比高。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
    "title": "写 .ps1：编辑器工具写的是 UTF-8 **无 BOM**，只要含中文就是必崩脚本",
    "rule": "39",
    "source": "by-scene/handwritten-data.md（第 39 条：.ps1 要么带 BOM、要么纯 ASCII）",
@@ -530,7 +539,11 @@
   },
   {
    "id": "bom-set-content",
-   "parked": { "to": "by-scene/encoding-paths.md（第 101 条）", "why": "修法只是换一种写法（.NET WriteAllText 或编辑器写文件工具），重写一次文件即可；与上一条同属「编码」话题，册子里已写全。", "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚" },
+   "parked": {
+    "to": "by-scene/encoding-paths.md（第 101 条）",
+    "why": "修法只是换一种写法（.NET WriteAllText 或编辑器写文件工具），重写一次文件即可；与上一条同属「编码」话题，册子里已写全。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
    "title": "pwsh 里 Set-Content -Encoding UTF8 ／ Add-Content -Encoding UTF8 会写出 BOM",
    "rule": "101",
    "source": "by-scene/encoding-paths.md（第 101 条）（2026-09-23 按 MAINTENANCE §6 从 handwritten-data.md 逐字拆出）",
@@ -546,7 +559,11 @@
   },
   {
    "id": "python-inline-nonascii",
-   "parked": { "to": "by-scene/handwritten-data.md（第 66-b 条）", "why": "修法是加一个 env 变量重跑，代价极低；且实测它是**用户点名的假阳性来源**之一（命令行里出现 python -c 文本即命中，哪怕只是引用或文案）。", "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚" },
+   "parked": {
+    "to": "by-scene/handwritten-data.md（第 66-b 条）",
+    "why": "修法是加一个 env 变量重跑，代价极低；且实测它是**用户点名的假阳性来源**之一（命令行里出现 python -c 文本即命中，哪怕只是引用或文案）。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
    "title": "python -c 里带中文/emoji 会乱码甚至直接崩",
    "rule": "66-b",
    "source": "by-scene/handwritten-data.md（第 66-b 条：python 打 emoji）",
@@ -564,7 +581,11 @@
   },
   {
    "id": "getcontent-count",
-   "parked": { "to": "00-HANDOFF.md 第九节 · gen17 踩坑（经验分册）", "why": "它拦的是「结论算错」，属于**判断质量**而不是「昂贵且不可逆的动作」；且实测它是另一个被点名的假阳性来源（`.Count` 文本误匹配）。", "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚" },
+   "parked": {
+    "to": "00-HANDOFF.md 第九节 · gen17 踩坑（经验分册）",
+    "why": "它拦的是「结论算错」，属于**判断质量**而不是「昂贵且不可逆的动作」；且实测它是另一个被点名的假阳性来源（`.Count` 文本误匹配）。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
    "title": "Get-Content 的 .Count 数行数会**严重少算**（含 emoji/PUA 的文件尤甚）",
    "rule": "gen17 踩坑（交接单第九节）",
    "source": "00-HANDOFF.md 第九节 · gen17 踩坑",
@@ -583,7 +604,11 @@
   },
   {
    "id": "url-pathname-encoding",
-   "parked": { "to": "by-scene/handwritten-data.md（第 40 条）", "why": "产物写进假目录通常**当场就查不到或报错**，返工便宜；真正的纪律（凡是路径经过一次编码再落盘，都要 existsSync 复核）已在册子里，不必每次动 URL 就拦。", "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚" },
+   "parked": {
+    "to": "by-scene/handwritten-data.md（第 40 条）",
+    "why": "产物写进假目录通常**当场就查不到或报错**，返工便宜；真正的纪律（凡是路径经过一次编码再落盘，都要 existsSync 复核）已在册子里，不必每次动 URL 就拦。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
    "title": "用 new URL(import.meta.url).pathname 当路径 ⇒ 中文/空格路径被百分号编码，产物落进**不存在的假目录**",
    "rule": "40",
    "source": "by-scene/handwritten-data.md（第 40 条）",
@@ -598,7 +623,11 @@
   },
   {
    "id": "cmd-must-be-crlf-ascii",
-   "parked": { "to": "by-scene/handwritten-data.md（第 39 条第 ① 项）", "why": "**本代未复测**（原记录自己写了「复测风险与收益不成比例」），修法只是重写文件；本项目实际已改用 .mjs/.ps1，.cmd 基本不再产出。", "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚" },
+   "parked": {
+    "to": "by-scene/handwritten-data.md（第 39 条第 ① 项）",
+    "why": "**本代未复测**（原记录自己写了「复测风险与收益不成比例」），修法只是重写文件；本项目实际已改用 .mjs/.ps1，.cmd 基本不再产出。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
    "title": "写 .cmd：必须 **CRLF + 纯 ASCII**（LF-only 会让批处理在错位偏移处重读自身）",
    "rule": "39",
    "source": "by-scene/handwritten-data.md（第 39 条第 ① 项）",
@@ -615,7 +644,11 @@
   },
   {
    "id": "vid-batch-timeout",
-   "parked": { "to": "by-scene/h3-video.md（第 81 条）", "why": "🔴 **本代实测假阳性**：2026-10-07 我只写了 Get-ChildItem … _vid-batch.mjs（查文件大小、**根本没运行脚本**）就被拦，而它给的修法（设 env）与当时的动作无关 ⇒ 按尺子（重发一次更便宜）下沉。**回滚注意**：判据已由新的 vid-frames-and-common-contract 用**更窄的** match（要求真的出现 node … _vid-batch.mjs 加批次路径）接管；将来若还要单独拦超时，请照那条的窄 match 写，**别恢复裸 _vid-batch 文本匹配**。", "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚" },
+   "parked": {
+    "to": "by-scene/h3-video.md（第 81 条）",
+    "why": "🔴 **本代实测假阳性**：2026-10-07 我只写了 Get-ChildItem … _vid-batch.mjs（查文件大小、**根本没运行脚本**）就被拦，而它给的修法（设 env）与当时的动作无关 ⇒ 按尺子（重发一次更便宜）下沉。**回滚注意**：判据已由新的 vid-frames-and-common-contract 用**更窄的** match（要求真的出现 node … _vid-batch.mjs 加批次路径）接管；将来若还要单独拦超时，请照那条的窄 match 写，**别恢复裸 _vid-batch 文本匹配**。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
    "title": "跑 _vid-batch.mjs 没设 VID_TIMEOUT_S ⇒ 客户端 30 分钟就报 FAIL，而**服务端其实还在跑**",
    "rule": "81",
    "source": "by-scene/h3-video.md（第 81 条）",
@@ -632,7 +665,11 @@
   },
   {
    "id": "comfy-double-instance",
-   "parked": { "to": "stv-experience.md（场景：ComfyUI 双实例卡死）", "why": "它本来就带 warnOnly: true（插件只打日志、**从不 deny**）⇒ 它**没有在阻止任何动作**；留在 pitfalls 里只占条数，还让「条数 = 闸门数」这个读数失真。", "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚" },
+   "parked": {
+    "to": "stv-experience.md（场景：ComfyUI 双实例卡死）",
+    "why": "它本来就带 warnOnly: true（插件只打日志、**从不 deny**）⇒ 它**没有在阻止任何动作**；留在 pitfalls 里只占条数，还让「条数 = 闸门数」这个读数失真。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
    "title": "ComfyUI 双实例抢 8188（两个 python 同时监听，GPU 抖动、任务永远跑不完）",
    "rule": "gen28 现场实测（本会话 09-13 21:5x 亲历）｜ 同源经验：stv-experience「ComfyUI 双实例卡死（2026-08-21 深夜 H3 全量）」",
    "source": "stv-experience.md（场景：ComfyUI 双实例卡死）",
@@ -651,7 +688,11 @@
   },
   {
    "id": "ffmpeg-volume-compound",
-   "parked": { "to": "by-scene/ffmpeg-assemble.md（第 69 条）", "why": "代价是「ffmpeg 合成结果不对、重跑一次合成」，**可逆**；**本代未复测**，且册子里已写明定量自测法（粉噪 + volume=:eval=frame 量增益）。", "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚" },
+   "parked": {
+    "to": "by-scene/ffmpeg-assemble.md（第 69 条）",
+    "why": "代价是「ffmpeg 合成结果不对、重跑一次合成」，**可逆**；**本代未复测**，且册子里已写明定量自测法（粉噪 + volume=:eval=frame 量增益）。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
    "title": "ffmpeg volume 滤镜的**复合表达式会静默失效**（`1-(…)` 整体取反 / `not(…)` 都在禁用名单里）",
    "rule": "69",
    "source": "by-scene/ffmpeg-assemble.md（第 69 条）",

@@ -423,6 +423,11 @@
      "f": "exp/SYSTEM-REVIEW-2026-10-07.md",
      "s": "noTrigger",
      "why": "这是一份**体检报告/重构提案**，不是按动作取用的分册 —— 它没有「做某件事之前必须读我」的触发时刻（没人会\"在做某件事之前\"需要一份体系审计）。它给出的每条结论在落地时会分别改写进对应分册或 rules.json，届时按各自的门覆盖。"
+    },
+    {
+     "f": "exp/n2v-experience-full-20261007.md",
+     "s": "noTrigger",
+     "why": "gen30 分层前的逐字快照（只供 grep 与回溯，不要求通读、不触发任何门控）—— 与 stv-experience-full-20260911.md 同类"
     }
    ]
   }
@@ -456,71 +461,6 @@
  },
  "pitfalls": [
   {
-   "id": "ps1-no-bom-nonascii",
-   "title": "写 .ps1：编辑器工具写的是 UTF-8 **无 BOM**，只要含中文就是必崩脚本",
-   "rule": "39",
-   "source": "by-scene/handwritten-data.md（第 39 条：.ps1 要么带 BOM、要么纯 ASCII）",
-   "verified": "2026-09-13 本会话实测：同内容无 BOM ⇒ PS 5.1 报 The string is missing the terminator 且 exit=1；改成带 BOM ⇒ 正常输出 exit=0。根因：本机**没有 pwsh**，harness 的 shell 就是 Windows PowerShell 5.1（$PSVersionTable = 5.1.26100.9444 Desktop），它把无 BOM 的 UTF-8 当 GBK 读。",
-   "tools": [
-    "write",
-    "edit"
-   ],
-   "pathMatch": "\\.ps1$",
-   "textMatch": "[^\\x00-\\x7F]",
-   "why": "中文注释/字符串的 UTF-8 字节被当成 GBK 解释 ⇒ 多字节序列会吃掉引号或括号 ⇒ 整个脚本解析失败，而且报错位置**指不到真凶**。",
-   "fix": "二选一：① .ps1 写成**纯 ASCII**（推荐，项目硬规则）；② 确实要中文 ⇒ 用 .NET 显式写带 BOM 的 UTF-8：用 System.Text.UTF8Encoding 的 true 重载配合 [System.IO.File]::WriteAllText。⚠️ 编辑器写文件工具**写不出 BOM**，所以含中文的 .ps1 不能用它写。"
-  },
-  {
-   "id": "bom-set-content",
-   "title": "pwsh 里 Set-Content -Encoding UTF8 ／ Add-Content -Encoding UTF8 会写出 BOM",
-   "rule": "101",
-   "source": "by-scene/encoding-paths.md（第 101 条）（2026-09-23 按 MAINTENANCE §6 从 handwritten-data.md 逐字拆出）",
-   "verified": "2026-09-13 本会话实测：向 Set-Content -Encoding UTF8 喂一个 JSON 字符串 ⇒ 产物前 3 字节 EF BB BF（带 BOM）。本机是 PS 5.1，**不是** pwsh 7（PS 7 的 -Encoding UTF8 才无 BOM）—— 这正是「以为在 7 上、却反复踩」的根因。",
-   "tools": [
-    "pwsh"
-   ],
-   "match": "(?:Set|Add)-Content[^\\r\\n]*-Encoding\\s+UTF8",
-   "notMatch": "Write-Output|Write-Host|^\\s*#|\\'[^\\r\\n]*Set-Content",
-   "gateNote": "⚠️ notMatch（2026-09-13 gen28 实测补）：只挡**真的执行**该写法；排除「在文案/注释/测试用例里引用它」的上下文。判据来源：本会话同一条坑 10 分钟内连拦 2 次，第二次是我把**测试用例文本**写进命令行做规则审计 ⇒ 用户会把它当噪音（经验 91：误报多的门禁会被学会忽略）。",
-   "why": "Node 的 JSON.parse **不容忍 BOM** ⇒ 报 SyntaxError: Unexpected token，而文件看着完全正常（报错里那个看不见的字符就是 BOM）。",
-   "fix": "写 JSON/文本一律用**编辑器的写文件工具**（实测无 BOM）；必须在 shell 里写时用：[System.IO.File]::WriteAllText 配合 New-Object System.Text.UTF8Encoding $false。"
-  },
-  {
-   "id": "python-inline-nonascii",
-   "title": "python -c 里带中文/emoji 会乱码甚至直接崩",
-   "rule": "66-b",
-   "source": "by-scene/handwritten-data.md（第 66-b 条：python 打 emoji）",
-   "verified": "2026-09-13 本会话实测（本机 PS 5.1 控制台代码页）：① python -c 打印中文 ⇒ 输出一串问号乱码；② 先设 $env:PYTHONIOENCODING='utf-8' ⇒ 正常输出中文；③ 不设该变量而打印 emoji ⇒ UnicodeEncodeError: 'gbk' codec 直接崩。",
-   "tools": [
-    "pwsh"
-   ],
-   "allMatch": [
-    "\\bpython(\\.exe)?\\b",
-    "[^\\x00-\\x7F]"
-   ],
-   "notMatch": "PYTHONIOENCODING",
-   "why": "Windows 下 Python stdout 默认走 **GBK 代码页**：中文变乱码、GBK 装不下的字符（emoji/生僻字）直接抛 UnicodeEncodeError ⇒ 子进程整个崩，而**外层只看到命令失败，真原因被自己的输出编码吃掉**。",
-   "fix": "跑 python 前先设 $env:PYTHONIOENCODING='utf-8'（或写成 PYTHONIOENCODING=utf-8 python ...）；中文/emoji 多时**写成 .py 文件再跑**，别用 -c 内联；同时把 stderr 收走（2>&1）免得告警刷屏淹没结论。"
-  },
-  {
-   "id": "getcontent-count",
-   "title": "Get-Content 的 .Count 数行数会**严重少算**（含 emoji/PUA 的文件尤甚）",
-   "rule": "gen17 踩坑（交接单第九节）",
-   "source": "00-HANDOFF.md 第九节 · gen17 踩坑",
-   "verified": "2026-09-13 本会话实测：对 n2v 的 SKILL.md，(Get-Content $f).Count = **100**，而用 .NET 读全文数换行 = **183**（少算 45%）。用错口径下结论 ⇒ 会误判「文件被截断」，进而去修一个不存在的问题。",
-   "tools": [
-    "pwsh"
-   ],
-   "allMatch": [
-    "Get-Content",
-    "\\.Count"
-   ],
-   "notMatch": "Write-Output[^\\r\\n]*[\\\"']?[^\\r\\n]*|^\\s*#",
-   "gateNote": "⚠️ notMatch（2026-09-13 gen28 实测补的两条假阳性修法）：只匹配**真的在读文件并取属性**的形态；把「文案里出现 .Count 片段」放行。判据来源：本会话被拦时命令里根本没有取属性的动作，只是在打印「命中文件N」这类文案 ⇒ 无辜中断一次。宁窄勿宽（MAINTENANCE §3.6-2）。",
-   "why": "PS 5.1 的 Get-Content 对无 BOM 的 UTF-8 按 ANSI/GBK 解码，多字节字符会破坏它的行切分；**数字看起来很正常，所以没人怀疑**。",
-   "fix": "先用 [System.IO.File]::ReadAllText($p) 拿到全文，再数其中的换行符个数；或干脆用 node/python 数（本项目 _chk-*.mjs 就是用 node 数的，口径与 read 工具一致）。"
-  },
-  {
    "id": "recurse-dump",
    "title": "目录树 dump 直接进主会话（加了 -Recurse 又用 Format-Table/List 且不落盘）",
    "rule": "硬锚点 6（长任务只回摘要）",
@@ -536,36 +476,6 @@
    "notMatch": ">|-OutFile|Out-File",
    "why": "递归枚举 + 格式化输出会把成百上千行进上下文，一次就吃掉本步工作集的一大块（硬锚点 8：每步输入 ≤80k）。",
    "fix": "重定向落盘再挑：先 Get-ChildItem -Recurse ... > out.log 2>&1，再用 Select-String 或 Select-Object -First N 只看你要的几行；或直接写成脚本、只回「路径 + 一句话结果」。"
-  },
-  {
-   "id": "url-pathname-encoding",
-   "title": "用 new URL(import.meta.url).pathname 当路径 ⇒ 中文/空格路径被百分号编码，产物落进**不存在的假目录**",
-   "rule": "40",
-   "source": "by-scene/handwritten-data.md（第 40 条）",
-   "verified": "2026-09-13 本会话实测：new URL('file:///D:/dsh/n2v-projects/高武万族我在模拟中飞升未来/x.mjs').pathname ⇒ /D:/dsh/n2v-projects/%E9%AB%98%E6%AD%A6...（中文全变百分号）；拿它当路径（fs.existsSync）= **false**，即写进一个不存在的目录。正解 fileURLToPath 返回真实中文路径。",
-   "tools": [
-    "write",
-    "edit"
-   ],
-   "match": "new\\s+URL\\s*\\(\\s*import\\.meta\\.url\\s*\\)\\s*\\.pathname",
-   "why": "脚本**不报错**，只是安静地把产物写进假目录（「文件明明写成功了却找不到」）—— 中文/空格路径必踩，且极难怀疑到这一行。",
-   "fix": "用 import { fileURLToPath } from 'node:url' 配合 path.dirname(fileURLToPath(import.meta.url))。一般规律：凡「路径经过一次编码/转义再落盘」的地方，都要回头 existsSync 验一次真实路径。"
-  },
-  {
-   "id": "cmd-must-be-crlf-ascii",
-   "title": "写 .cmd：必须 **CRLF + 纯 ASCII**（LF-only 会让批处理在错位偏移处重读自身）",
-   "rule": "39",
-   "source": "by-scene/handwritten-data.md（第 39 条第 ① 项）",
-   "verified": "经验第 39 条原记录（**本代未复测** —— 复测要真的跑一个坏 .cmd 去观察 cmd.exe 重读自身，风险与收益不成比例）。同源已实证：编辑器的写文件工具产出的是 LF + UTF-8 无 BOM。",
-   "tools": [
-    "write",
-    "edit"
-   ],
-   "pathMatch": "\\.cmd$",
-   "match": "([^\\x00-\\x7F])|([^\\r]\\n)",
-   "why": "cmd.exe 对行尾/编码比 PowerShell 更挑：**LF-only 会在错位偏移处重读自身**，含非 ASCII 还会因代码页乱码 —— 两种都是「看着没问题、跑起来诡异」。",
-   "fix": "① .cmd 只写**纯 ASCII**；② 行尾必须是 **CRLF**（编辑器工具默认 LF ⇒ 写完用 .NET 重写一次，把 LF 换成 CRLF）；③ 复杂逻辑宁愿写 .ps1（纯 ASCII）或 .mjs。",
-   "gateNote": "只看 .cmd；.ps1 由 ps1-no-bom-nonascii 那条管。"
   },
   {
    "id": "stop-process-selfmatch",
@@ -585,7 +495,160 @@
    "fix": "匹配条件加上调用方排除：再加一条 -and $_.CommandLine -notmatch '\\-Command'（DSH 每个 shell 命令行都带 -Command）；或用 -Id 精确指定，别按关键词扫。"
   },
   {
+   "id": "vid-frames-and-common-contract",
+   "title": "提交视频批次前不数帧数、不核 _common 契约 ⇒ 480 帧把显存打满后空转（GPU 100% 但只有 37W、连 /interrupt 都不响应）",
+   "rule": "34",
+   "source": "by-scene/h3-video.md（第 34 条：autoLen 回退去数整段提示词 ⇒ 65 秒 ⇒ 截到 20 秒 ⇒ 480 帧；同册第 35 条实测边界：266 帧(11.1s)✅ / 480 帧(20s)❌ ⇒ 单镜 ≤12s；同册第 116 条：_common 的字段集合本身就是契约）",
+   "verified": "2026-10-07 本代实测（0 GPU，可原样复现）：`VID_PRECHECK_ONLY=1 node _vid-batch.mjs <batch.json>` —— ① 真实历史坏批次 _batch-ep02-video.json（_common 只有 {width,height,seed,ckpt,negative}，缺 model/fps/autoLen，19 条 job 全缺 length）⇒ 退出码 **2**，报「_common 字段契约不完整（规则 116）：缺 [model, fps, autoLen]」；② 把真实成功批次 _batch-ep02-video-split.json 里 1 个 job 的 length 改成 480 ⇒ 退出码 **2**，报「length=480 帧 = 20.00s > 上限 12s（288 帧）」；③ 同一成功批次原样 ⇒ 退出码 **0**（不误拦）；④ 对手样本：length 正好 60(2.5s) / 288(12s)、_common 多一个无害字段 ⇒ 也退出码 **0**。定性依据＝第 34 条原记录（真因是 autoLen 回退去数提示词），本代**没有也不需要**真烧 GPU。",
+   "tools": [
+    "pwsh"
+   ],
+   "match": "node\\s+[^\\r\\n]*_vid-batch\\.mjs['\\x22]?\\s+['\\x22]?[^\\s'\\x22]+\\.json",
+   "gateNote": "⚠️ 匹配器**宁窄勿宽**（2026-10-07 本代两次实测校准）：① 初版写 `_vid-batch` 裸文本 ⇒ 我只写了 Get-ChildItem 查文件大小就被拦（纯假阳性，已被下沉到 pitfallsParked 的 vid-batch-timeout 就是那个形态）；② 二版写 `node\\s+…_vid-batch\\.mjs\\s+\\S` ⇒ **漏拦**了带引号的常见写法 `node \"D:\\…\\_vid-batch.mjs\" \"批次.json\"`（因为 .mjs 后面紧跟的是引号不是空格）。现在这版要求「node + 脚本 + 空格 + 一个 .json 参数」，既命中真提交，又放过 node --check / Get-ChildItem / 裸文件名提及。",
+   "why": "这两种错的产物**看起来都是「成功」**：480 帧那次的日志里**没有 OOM、没有 Traceback**，只是显存打满后空转（现场特征就是「GPU 100% 但功耗只有 37W」、显存接近满、连 /interrupt 都不响应）⇒ 会被误判成「玄学挂起」，烧掉整晚 GPU；_common 缺字段那次更隐蔽 —— 每镜只出 2.33 秒**而日志写着 OK**。两者都不是「重发一次命令」能挽回的：前者要收拾卡死的 ComfyUI 再重跑，后者要把整批重渲。",
+   "fix": "起驱动前先跑一次**免费**的字段预检（0 GPU 消耗）：`$env:VID_PRECHECK_ONLY='1'; node _vid-batch.mjs <batch.json>`（退出码 0=可提交 / 2=有阻断项，且会逐条打印「哪个 job、哪个字段、期望什么」）。该断言已焊进 _vid-batch.mjs 的硬阻断预检，两条：① 每个 job 的 length 是 60~288 的整数帧（2.5s~12s @24fps）；② _common 必须含 {model,width,height,fps,autoLen,seed,negative} 七个字段。**真提交**时再设 $env:VID_TIMEOUT_S='10800'（规则 81：不设会客户端 30 分钟就报 FAIL 而服务端还在跑）。"
+  }
+ ],
+ "pitfallsNote": {
+  "ruler": "入选尺子（2026-10-07 定，不改）：**命中一次，必须阻止一个「昂贵且不可逆」的动作**。「我会重写命令再发一次」这种代价**不算贵** —— 它比假阳性本身更便宜。",
+  "why": "为什么只剩 3 条：旧版 11 条 pitfalls（单条均 1.2KB）**命中一次就把该条全文回灌**（≈300~450 token）；实测同一会话命中 6 次、真阳性只有 3 次（50%），假阳性来自 `.Count` / `python -c` 这类**文本误匹配**。按上面那把尺子，只有「命中即省下一次昂贵且不可逆的损失」的才配留在拦人的位置上。",
+  "where": "其余 9 条**没有删**：原文逐字留在下面的 `pitfallsParked` 里（每条带 parked.to / parked.why，说明下沉到哪一册、为什么），随时可回滚。",
+  "cost": "本次下沉的收益：单条命中回灌 ≈300~450 token ⇒ 9 条离开拦人位置，最坏情况下一次会话少花 ≈2.7k~4k token 的无效回灌，并消掉三类已复现的假阳性（裸 `_vid-batch` 文本匹配、`.Count` 文案匹配、`python -c` 文案匹配）。",
+  "keepNote": "保留的 3 条各自拦的是什么：① recurse-dump = 一次吃掉本步工作集的一大块（上下文不可回收）；② stop-process-selfmatch = 把自己的 shell/会话杀掉（退出码 4294967295，**不可逆**）；③ vid-frames-and-common-contract = 提交一个必然挂起或必然少帧的批次（前者烧整晚 GPU 且要收拾卡死的 ComfyUI，后者要重渲整批）。"
+ },
+ "pitfallsParked": [
+  {
+   "id": "ps1-no-bom-nonascii",
+   "parked": {
+    "to": "by-scene/handwritten-data.md（第 39 条仍在那儿）",
+    "why": "命中只省下「把 .ps1 重写成纯 ASCII 再存一次」—— 比重发一条命令还便宜；且它是 write/edit 工具级的，改文件时几乎必然触发，噪音占比高。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
+   "title": "写 .ps1：编辑器工具写的是 UTF-8 **无 BOM**，只要含中文就是必崩脚本",
+   "rule": "39",
+   "source": "by-scene/handwritten-data.md（第 39 条：.ps1 要么带 BOM、要么纯 ASCII）",
+   "verified": "2026-09-13 本会话实测：同内容无 BOM ⇒ PS 5.1 报 The string is missing the terminator 且 exit=1；改成带 BOM ⇒ 正常输出 exit=0。根因：本机**没有 pwsh**，harness 的 shell 就是 Windows PowerShell 5.1（$PSVersionTable = 5.1.26100.9444 Desktop），它把无 BOM 的 UTF-8 当 GBK 读。",
+   "tools": [
+    "write",
+    "edit"
+   ],
+   "pathMatch": "\\.ps1$",
+   "textMatch": "[^\\x00-\\x7F]",
+   "why": "中文注释/字符串的 UTF-8 字节被当成 GBK 解释 ⇒ 多字节序列会吃掉引号或括号 ⇒ 整个脚本解析失败，而且报错位置**指不到真凶**。",
+   "fix": "二选一：① .ps1 写成**纯 ASCII**（推荐，项目硬规则）；② 确实要中文 ⇒ 用 .NET 显式写带 BOM 的 UTF-8：用 System.Text.UTF8Encoding 的 true 重载配合 [System.IO.File]::WriteAllText。⚠️ 编辑器写文件工具**写不出 BOM**，所以含中文的 .ps1 不能用它写。"
+  },
+  {
+   "id": "bom-set-content",
+   "parked": {
+    "to": "by-scene/encoding-paths.md（第 101 条）",
+    "why": "修法只是换一种写法（.NET WriteAllText 或编辑器写文件工具），重写一次文件即可；与上一条同属「编码」话题，册子里已写全。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
+   "title": "pwsh 里 Set-Content -Encoding UTF8 ／ Add-Content -Encoding UTF8 会写出 BOM",
+   "rule": "101",
+   "source": "by-scene/encoding-paths.md（第 101 条）（2026-09-23 按 MAINTENANCE §6 从 handwritten-data.md 逐字拆出）",
+   "verified": "2026-09-13 本会话实测：向 Set-Content -Encoding UTF8 喂一个 JSON 字符串 ⇒ 产物前 3 字节 EF BB BF（带 BOM）。本机是 PS 5.1，**不是** pwsh 7（PS 7 的 -Encoding UTF8 才无 BOM）—— 这正是「以为在 7 上、却反复踩」的根因。",
+   "tools": [
+    "pwsh"
+   ],
+   "match": "(?:Set|Add)-Content[^\\r\\n]*-Encoding\\s+UTF8",
+   "notMatch": "Write-Output|Write-Host|^\\s*#|\\'[^\\r\\n]*Set-Content",
+   "gateNote": "⚠️ notMatch（2026-09-13 gen28 实测补）：只挡**真的执行**该写法；排除「在文案/注释/测试用例里引用它」的上下文。判据来源：本会话同一条坑 10 分钟内连拦 2 次，第二次是我把**测试用例文本**写进命令行做规则审计 ⇒ 用户会把它当噪音（经验 91：误报多的门禁会被学会忽略）。",
+   "why": "Node 的 JSON.parse **不容忍 BOM** ⇒ 报 SyntaxError: Unexpected token，而文件看着完全正常（报错里那个看不见的字符就是 BOM）。",
+   "fix": "写 JSON/文本一律用**编辑器的写文件工具**（实测无 BOM）；必须在 shell 里写时用：[System.IO.File]::WriteAllText 配合 New-Object System.Text.UTF8Encoding $false。"
+  },
+  {
+   "id": "python-inline-nonascii",
+   "parked": {
+    "to": "by-scene/handwritten-data.md（第 66-b 条）",
+    "why": "修法是加一个 env 变量重跑，代价极低；且实测它是**用户点名的假阳性来源**之一（命令行里出现 python -c 文本即命中，哪怕只是引用或文案）。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
+   "title": "python -c 里带中文/emoji 会乱码甚至直接崩",
+   "rule": "66-b",
+   "source": "by-scene/handwritten-data.md（第 66-b 条：python 打 emoji）",
+   "verified": "2026-09-13 本会话实测（本机 PS 5.1 控制台代码页）：① python -c 打印中文 ⇒ 输出一串问号乱码；② 先设 $env:PYTHONIOENCODING='utf-8' ⇒ 正常输出中文；③ 不设该变量而打印 emoji ⇒ UnicodeEncodeError: 'gbk' codec 直接崩。",
+   "tools": [
+    "pwsh"
+   ],
+   "allMatch": [
+    "\\bpython(\\.exe)?\\b",
+    "[^\\x00-\\x7F]"
+   ],
+   "notMatch": "PYTHONIOENCODING",
+   "why": "Windows 下 Python stdout 默认走 **GBK 代码页**：中文变乱码、GBK 装不下的字符（emoji/生僻字）直接抛 UnicodeEncodeError ⇒ 子进程整个崩，而**外层只看到命令失败，真原因被自己的输出编码吃掉**。",
+   "fix": "跑 python 前先设 $env:PYTHONIOENCODING='utf-8'（或写成 PYTHONIOENCODING=utf-8 python ...）；中文/emoji 多时**写成 .py 文件再跑**，别用 -c 内联；同时把 stderr 收走（2>&1）免得告警刷屏淹没结论。"
+  },
+  {
+   "id": "getcontent-count",
+   "parked": {
+    "to": "00-HANDOFF.md 第九节 · gen17 踩坑（经验分册）",
+    "why": "它拦的是「结论算错」，属于**判断质量**而不是「昂贵且不可逆的动作」；且实测它是另一个被点名的假阳性来源（`.Count` 文本误匹配）。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
+   "title": "Get-Content 的 .Count 数行数会**严重少算**（含 emoji/PUA 的文件尤甚）",
+   "rule": "gen17 踩坑（交接单第九节）",
+   "source": "00-HANDOFF.md 第九节 · gen17 踩坑",
+   "verified": "2026-09-13 本会话实测：对 n2v 的 SKILL.md，(Get-Content $f).Count = **100**，而用 .NET 读全文数换行 = **183**（少算 45%）。用错口径下结论 ⇒ 会误判「文件被截断」，进而去修一个不存在的问题。",
+   "tools": [
+    "pwsh"
+   ],
+   "allMatch": [
+    "Get-Content",
+    "\\.Count"
+   ],
+   "notMatch": "Write-Output[^\\r\\n]*[\\\"']?[^\\r\\n]*|^\\s*#",
+   "gateNote": "⚠️ notMatch（2026-09-13 gen28 实测补的两条假阳性修法）：只匹配**真的在读文件并取属性**的形态；把「文案里出现 .Count 片段」放行。判据来源：本会话被拦时命令里根本没有取属性的动作，只是在打印「命中文件N」这类文案 ⇒ 无辜中断一次。宁窄勿宽（MAINTENANCE §3.6-2）。",
+   "why": "PS 5.1 的 Get-Content 对无 BOM 的 UTF-8 按 ANSI/GBK 解码，多字节字符会破坏它的行切分；**数字看起来很正常，所以没人怀疑**。",
+   "fix": "先用 [System.IO.File]::ReadAllText($p) 拿到全文，再数其中的换行符个数；或干脆用 node/python 数（本项目 _chk-*.mjs 就是用 node 数的，口径与 read 工具一致）。"
+  },
+  {
+   "id": "url-pathname-encoding",
+   "parked": {
+    "to": "by-scene/handwritten-data.md（第 40 条）",
+    "why": "产物写进假目录通常**当场就查不到或报错**，返工便宜；真正的纪律（凡是路径经过一次编码再落盘，都要 existsSync 复核）已在册子里，不必每次动 URL 就拦。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
+   "title": "用 new URL(import.meta.url).pathname 当路径 ⇒ 中文/空格路径被百分号编码，产物落进**不存在的假目录**",
+   "rule": "40",
+   "source": "by-scene/handwritten-data.md（第 40 条）",
+   "verified": "2026-09-13 本会话实测：new URL('file:///D:/dsh/n2v-projects/高武万族我在模拟中飞升未来/x.mjs').pathname ⇒ /D:/dsh/n2v-projects/%E9%AB%98%E6%AD%A6...（中文全变百分号）；拿它当路径（fs.existsSync）= **false**，即写进一个不存在的目录。正解 fileURLToPath 返回真实中文路径。",
+   "tools": [
+    "write",
+    "edit"
+   ],
+   "match": "new\\s+URL\\s*\\(\\s*import\\.meta\\.url\\s*\\)\\s*\\.pathname",
+   "why": "脚本**不报错**，只是安静地把产物写进假目录（「文件明明写成功了却找不到」）—— 中文/空格路径必踩，且极难怀疑到这一行。",
+   "fix": "用 import { fileURLToPath } from 'node:url' 配合 path.dirname(fileURLToPath(import.meta.url))。一般规律：凡「路径经过一次编码/转义再落盘」的地方，都要回头 existsSync 验一次真实路径。"
+  },
+  {
+   "id": "cmd-must-be-crlf-ascii",
+   "parked": {
+    "to": "by-scene/handwritten-data.md（第 39 条第 ① 项）",
+    "why": "**本代未复测**（原记录自己写了「复测风险与收益不成比例」），修法只是重写文件；本项目实际已改用 .mjs/.ps1，.cmd 基本不再产出。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
+   "title": "写 .cmd：必须 **CRLF + 纯 ASCII**（LF-only 会让批处理在错位偏移处重读自身）",
+   "rule": "39",
+   "source": "by-scene/handwritten-data.md（第 39 条第 ① 项）",
+   "verified": "经验第 39 条原记录（**本代未复测** —— 复测要真的跑一个坏 .cmd 去观察 cmd.exe 重读自身，风险与收益不成比例）。同源已实证：编辑器的写文件工具产出的是 LF + UTF-8 无 BOM。",
+   "tools": [
+    "write",
+    "edit"
+   ],
+   "pathMatch": "\\.cmd$",
+   "match": "([^\\x00-\\x7F])|([^\\r]\\n)",
+   "why": "cmd.exe 对行尾/编码比 PowerShell 更挑：**LF-only 会在错位偏移处重读自身**，含非 ASCII 还会因代码页乱码 —— 两种都是「看着没问题、跑起来诡异」。",
+   "fix": "① .cmd 只写**纯 ASCII**；② 行尾必须是 **CRLF**（编辑器工具默认 LF ⇒ 写完用 .NET 重写一次，把 LF 换成 CRLF）；③ 复杂逻辑宁愿写 .ps1（纯 ASCII）或 .mjs。",
+   "gateNote": "只看 .cmd；.ps1 由 ps1-no-bom-nonascii 那条管。"
+  },
+  {
    "id": "vid-batch-timeout",
+   "parked": {
+    "to": "by-scene/h3-video.md（第 81 条）",
+    "why": "🔴 **本代实测假阳性**：2026-10-07 我只写了 Get-ChildItem … _vid-batch.mjs（查文件大小、**根本没运行脚本**）就被拦，而它给的修法（设 env）与当时的动作无关 ⇒ 按尺子（重发一次更便宜）下沉。**回滚注意**：判据已由新的 vid-frames-and-common-contract 用**更窄的** match（要求真的出现 node … _vid-batch.mjs 加批次路径）接管；将来若还要单独拦超时，请照那条的窄 match 写，**别恢复裸 _vid-batch 文本匹配**。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
    "title": "跑 _vid-batch.mjs 没设 VID_TIMEOUT_S ⇒ 客户端 30 分钟就报 FAIL，而**服务端其实还在跑**",
    "rule": "81",
    "source": "by-scene/h3-video.md（第 81 条）",
@@ -597,11 +660,16 @@
     "_vid-batch"
    ],
    "notMatch": "VID_TIMEOUT_S",
-   "why": "1216×672 的 H3 实测 120~180s GPU / 每秒成片 ⇒ 一条 10 秒镜头就要 20~30 分钟，**加上模型加载必然越过 30 分钟** ⇒ 客户端报 FAIL 而服务端还在跑 —— 会被误判成「任务失败」去重试，白烧 GPU。",
+   "why": "1216×672 的 H3 实测 120~180s GPU / 每秒成片 ⇒ 一条 10 秒镜头就要 20~30 分钟，**加上模型加载必然越过 30 分钟** ⇒ 客户端报 FAIL 而服务端还在跑 —— 会被误判成「任务失败」去重试，白烧 GPU。\n\n🔴 **回滚注意（2026-10-07 加，非原文，上面的原文到此为止）**：若把本条移回 pitfalls，**必须**照 vid-frames-and-common-contract 那条的**窄 match** 写（要求真的出现 node … _vid-batch.mjs 再加一个 .json 批次参数），**别恢复裸 _vid-batch 文本匹配**——2026-10-07 实测：我只写了 Get-ChildItem 查文件名、根本没运行脚本，就被裸匹配误拦（纯假阳性）。宁窄勿宽（MAINTENANCE §3.6-2）。",
    "fix": "起驱动前先设：$env:VID_TIMEOUT_S = \"10800\"（3h；工坊侧上限 4h）。判据（规则 58）：报错带「客户端等待超过 Ns」= 客户端侧（看这个 env 设对没）；带「请检查 8188 窗口日志」= 工坊侧。"
   },
   {
    "id": "comfy-double-instance",
+   "parked": {
+    "to": "stv-experience.md（场景：ComfyUI 双实例卡死）",
+    "why": "它本来就带 warnOnly: true（插件只打日志、**从不 deny**）⇒ 它**没有在阻止任何动作**；留在 pitfalls 里只占条数，还让「条数 = 闸门数」这个读数失真。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
    "title": "ComfyUI 双实例抢 8188（两个 python 同时监听，GPU 抖动、任务永远跑不完）",
    "rule": "gen28 现场实测（本会话 09-13 21:5x 亲历）｜ 同源经验：stv-experience「ComfyUI 双实例卡死（2026-08-21 深夜 H3 全量）」",
    "source": "stv-experience.md（场景：ComfyUI 双实例卡死）",
@@ -620,6 +688,11 @@
   },
   {
    "id": "ffmpeg-volume-compound",
+   "parked": {
+    "to": "by-scene/ffmpeg-assemble.md（第 69 条）",
+    "why": "代价是「ffmpeg 合成结果不对、重跑一次合成」，**可逆**；**本代未复测**，且册子里已写明定量自测法（粉噪 + volume=:eval=frame 量增益）。",
+    "at": "2026-10-07 按「昂贵且不可逆」尺子下沉；原文逐字保留，可回滚"
+   },
    "title": "ffmpeg volume 滤镜的**复合表达式会静默失效**（`1-(…)` 整体取反 / `not(…)` 都在禁用名单里）",
    "rule": "69",
    "source": "by-scene/ffmpeg-assemble.md（第 69 条）",
