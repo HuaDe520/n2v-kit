@@ -1,9 +1,0 @@
-
-=== SERVICE STATUS  (2026-10-07 15:39:15) ===
-NAME       PORT   PROC     LISTEN   VERDICT   PID / ENTRY
-------------------------------------------------------------------------------------------------
-watchdog   -      no       -        clean     -
-------------------------------------------------------------------------------------------------
-PROC=process/entry-script seen   LISTEN=real TCP connect to 127.0.0.1:port   UP=serving   HUNG=alive but not accepting   DOWN=not running
-watch-* processes are matched by ENTRY SCRIPT only (never by bare keyword), so this script can not kill itself.
-

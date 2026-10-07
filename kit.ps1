@@ -58,10 +58,8 @@ $NvmNode        = 'C:\nvm4w\nodejs\node.exe'
 $StvServer      = 'D:\dsh\script-to-video-ui\stv-server.mjs'
 $ComfyRestart   = 'D:\dsh\comfy-restart-accel.ps1'
 $PSexe          = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-$StopWatchersOld = Join-Path $ProjectDir '_stop-watchers.ps1'
 $WorkbenchLog   = 'D:\dsh\script-to-video-ui\n2v-workbench.log'
 $WorkshopLog    = 'D:\dsh\script-to-video-ui\stv-server.log'
-$ComfyLog       = 'D:\dsh\comfy-restart-accel.log'
 
 function Resolve-NodeExe {
     if (Test-Path $NvmNode) { return $NvmNode }
@@ -104,14 +102,37 @@ function Get-EntryTokens {
     return $out
 }
 
+# True when this process is a HARNESS/AGENT shell rather than a detached watchdog.
+#
+# Why this is not optional (learned by reverse test, 2026-10-07, and it produced the classic
+# self-kill signature exit code 4294967295):
+#   A DSH shell is powershell.exe ... -Command "<entire script text>". When that text mentions an
+#   entry script name (e.g. this kit's own verification commands), the shell's command line LOOKS
+#   like a watchdog command line, so a plain entry-script match counts the caller's own shell --
+#   and also its cmd.exe wrapper. Stopping those kills the agent itself.
+#   A REAL detached watchdog is node.exe "D:\...\_tNN-...-watch.mjs" with no -Command switch, so
+#   excluding -Command processes costs nothing (the same conclusion the repo's existing
+#   _stop-watchers.ps1 reached for '-notmatch -Command').
+function Test-HarnessProcess {
+    param([string]$CommandLine)
+    if (-not $CommandLine) { return $true }
+    if ($CommandLine.Contains('-Command')) { return $true }
+    if ($CommandLine.Contains('-EncodedCommand')) { return $true }
+    if ($CommandLine.Contains('dsh-subprocess-local')) { return $true }
+    if ($CommandLine.Contains('runner.js')) { return $true }
+    return $false
+}
+
 function Get-ProcsByEntryRe {
     param([string]$Pattern)
     $out = @()
     foreach ($p in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
         if ($p.ProcessId -eq $PID) { continue }                 # DESIGN RULE 3
-        foreach ($entry in (Get-EntryTokens $p.CommandLine)) {
+        $cl = $p.CommandLine
+        if (Test-HarnessProcess -CommandLine $cl) { continue }   # never kill the agent
+        foreach ($entry in (Get-EntryTokens $cl)) {
             if ($entry -match $Pattern) {
-                $out += [pscustomobject]@{ pid = $p.ProcessId; entry = $entry; cmd = $p.CommandLine }
+                $out += [pscustomobject]@{ pid = $p.ProcessId; entry = $entry; cmd = $cl }
                 break
             }
         }
@@ -126,6 +147,7 @@ function Get-ComfyProcs {
         if ($p.ProcessId -eq $PID) { continue }
         $cl = $p.CommandLine
         if (-not $cl) { continue }
+        if (Test-HarnessProcess -CommandLine $cl) { continue }
         if ($cl -match 'ComfyUI[\\/]+main\.py' -or ($cl -match 'main\.py' -and $cl -match '--port\s+8188')) {
             $out += [pscustomobject]@{ pid = $p.ProcessId; entry = 'ComfyUI\main.py'; cmd = $cl }
         }
@@ -163,9 +185,15 @@ function Get-PortOwner {
 # ---------------------------------------------------------------------------
 function Get-Services {
     $node = Resolve-NodeExe
-    $wbCmd = 'cmd /c ""' + $node + '" "' + $SkillWorkbench + '" "D:\dsh\n2v-projects" 8898 >> "' + $WorkbenchLog + '" 2>&1"'
-    $wsCmd = 'cmd /c "set STV_OUTPUT_ROOT=D:\dsh\output&& "' + $node + '" "' + $StvServer + '" >> "' + $WorkshopLog + '" 2>&1"'
-    $cfCmd = 'cmd /c "' + $PSexe + ' -NoProfile -ExecutionPolicy Bypass -File ' + $ComfyRestart + '"'
+    # Launch form: each service gets its OWN cmd.exe, detached, with a title, launched via
+    # 'start "" /b' so the WMI-created process exits immediately instead of lingering as a
+    # parent chain. This is the form proven by D:\dsh\script-to-video-ui\run-workbench.cmd /
+    # run-stv-server.cmd / start-comfy-escaped.ps1 (plain relative-path cmd lines), and it avoids
+    # the cmd-only-listing double-quote rule that 'cmd /c ""exe" "arg"' can trip over.
+    # stv-server.mjs REQUIRES STV_OUTPUT_ROOT -- without it the workshop writes to the wrong root.
+    $wbCmd = 'cmd /c start "n2v-workbench" /b "' + $node + '" "' + $SkillWorkbench + '" "D:\dsh\n2v-projects" 8898 >> "' + $WorkbenchLog + '" 2>&1'
+    $wsCmd = 'cmd /c start "n2v-workshop" /b cmd /c "set STV_OUTPUT_ROOT=D:\dsh\output&&"' + '"' + $node + '" "' + $StvServer + '" >> "' + $WorkshopLog + '" 2>&1'
+    $cfCmd = 'cmd /c start "comfy-accel" /b "' + $PSexe + '" -NoProfile -ExecutionPolicy Bypass -File ' + $ComfyRestart
 
     return @(
         [pscustomobject]@{
@@ -294,6 +322,21 @@ function Show-Status {
 # ---------------------------------------------------------------------------
 # start: escape the caller's job object (DESIGN RULE 4)
 # ---------------------------------------------------------------------------
+# Bounded wait so the AFTER snapshot reflects reality. ComfyUI needs ~8s before 8188 serves
+# (comfy-restart-accel.ps1 waits for /system_stats), so "start then immediately print status"
+# would otherwise report DOWN and look like a failure. CPU-heavy startup is ComfyUI's business,
+# so it gets a longer budget; we only ever print what we actually observe.
+function Wait-Ready {
+    param([int]$Port, [int]$TimeoutSec)
+    if ($Port -le 0) { return $true }
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-PortOpen -Port $Port) { return $true }
+        Start-Sleep -Milliseconds 1000
+    }
+    return (Test-PortOpen -Port $Port)
+}
+
 function Start-OneService {
     param($svc, [switch]$Dry)
     Write-Host ('  start ' + $svc.name + ' : ' + $svc.desc) -ForegroundColor Cyan
@@ -304,15 +347,27 @@ function Start-OneService {
     if (-not $svc.startCmd) { Write-Host '    no start command defined' -ForegroundColor Red; return }
     Write-Host ('    escaped command line: ' + $svc.startCmd) -ForegroundColor DarkGray
     if ($Dry) { Write-Host '    [DryRun] not executed' -ForegroundColor Yellow; return }
+    if ($svc.name -eq 'comfy' -and -not (Test-Path $ComfyRestart)) {
+        Write-Host ('    no start command defined (' + $ComfyRestart + ' does not exist)') -ForegroundColor Red; return
+    }
     try {
         $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $svc.startCmd }
         if ($r.ReturnValue -eq 0) {
-            Write-Host ('    OK  started outside the DSH job object (PID ' + $r.ProcessId + ')') -ForegroundColor Green
+            Write-Host ('    OK  started outside the DSH job object (launcher PID ' + $r.ProcessId + ')') -ForegroundColor Green
         } else {
             Write-Host ('    ERR WMI create failed, ReturnValue=' + $r.ReturnValue) -ForegroundColor Red
+            return
         }
     } catch {
         Write-Host ('    ERR WMI create threw: ' + $_.Exception.Message) -ForegroundColor Red
+        return
+    }
+    $budget = if ($svc.name -eq 'comfy') { 300 } else { 20 }
+    Write-Host ('    waiting up to ' + $budget + 's for port ' + $svc.port + ' to accept a connection ...') -ForegroundColor DarkGray
+    if (Wait-Ready -Port $svc.port -TimeoutSec $budget) {
+        Write-Host ('    READY: port ' + $svc.port + ' is accepting connections') -ForegroundColor Green
+    } else {
+        Write-Host ('    NOT READY after ' + $budget + 's -- check the log referenced above') -ForegroundColor Red
     }
 }
 

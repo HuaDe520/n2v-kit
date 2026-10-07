@@ -1,0 +1,91 @@
+# RUNTIME.md —— 这套系统的常驻件与统一启停入口
+
+> 起因（用户原话）：
+> 「看门狗什么也不会被调用技能的 agent 自己开，开了之后**我关 agent 后没法手动关看门狗**」
+> 「确认面板、门控、看门狗这些**没有统一管理**」
+>
+> 结论：以前 4 个常驻件散在 3 个地方、各有各的启动命令，而"脱离启动"的看门狗
+> **根本没有停止入口**。现在统一到一个文件：`D:\dsh\n2v-kit\kit.ps1`。
+
+---
+
+## 1. 一句话用法
+
+```powershell
+powershell -ExecutionPolicy Bypass -File D:\dsh\n2v-kit\kit.ps1 status          # 看谁在跑（只读，随便跑）
+powershell -ExecutionPolicy Bypass -File D:\dsh\n2v-kit\kit.ps1 stop watchdog   # 关掉看门狗（你最需要的那条）
+powershell -ExecutionPolicy Bypass -File D:\dsh\n2v-kit\kit.ps1 stop all        # 全关
+powershell -ExecutionPolicy Bypass -File D:\dsh\n2v-kit\kit.ps1 start all       # 全起
+powershell -ExecutionPolicy Bypass -File D:\dsh\n2v-kit\kit.ps1 restart comfy   # 重启 ComfyUI
+```
+
+名字只有 5 个：`workbench` ｜ `workshop` ｜ `comfy` ｜ `watchdog` ｜ `all`
+加 `-DryRun` = 只打印"我打算干什么"，绝不真动：`... kit.ps1 stop all -DryRun`
+
+---
+
+## 2. 常驻件总表
+
+| 名字 | 端口 | 是什么 | 怎么起的 | agent 会自己开吗 |
+|---|---|---|---|---|
+| `workbench` | **8898** | 小说改编工作台（`serve-workbench.mjs`，确认面板/IDE 那个界面） | `kit.ps1 start workbench` | **会** |
+| `workshop` | **8899** | 剧本生视频工坊（`stv-server.mjs`，**必须带 `STV_OUTPUT_ROOT=D:\dsh\output`**） | `kit.ps1 start workshop` | **会** |
+| `comfy` | **8188** | ComfyUI 出图/出视频后端（`--use-sage-attention`，约 8 秒才 READY） | `kit.ps1 start comfy` | 通常是你自己开 |
+| `watchdog` | 无 | 4 个"脱离启动且原来没有停止方式"的守夜脚本：`_watchdog.mjs`、`_t23-night-watch.mjs`、`_t27-watch-p014.ps1`、`_t27-watch-verify.ps1`（另含 `_tNN-*-watch*` 同类） | **不能手动 start（故意的，见 §4）** | **一定会** |
+
+**端口对应关系记不住就记住一句**：`8898=看小说`（工作台）、`8899=做视频`（工坊）、`8188=出图`（ComfyUI）。
+浏览器打不开哪个，就 `kit.ps1 status` 看哪个 `DOWN` / `HUNG`。
+
+---
+
+## 3. 以后怎么自己关（照着做就行）
+
+1. **先看**：`kit.ps1 status` —— 一行一个服务，`UP`=正常在服务、`HUNG`=进程活着但端口不响应（**卡死，要重启**）、`DOWN`=没跑、`clean`=没有看门狗在跑。
+2. **只关看门狗**（最常用）：`kit.ps1 stop watchdog`。它会打印"关之前什么状态 → 打算关哪个 pid → 关之后什么状态"，你能**亲眼看见真的关掉了**。
+3. **全关**（关 agent 前想彻底清干净）：`kit.ps1 stop all`。
+4. **不确定就先演习**：`kit.ps1 stop all -DryRun`，只列计划不动手。
+
+`HUNG` 是最值得注意的状态：**进程还在、端口不响应 = 已经卡死**。
+以前这种情况只能去任务管理器猜，现在 `kit.ps1 restart <名字>` 直接解决。
+
+---
+
+## 4. 为什么 watchdog 不能 `start`
+
+看门狗是**按需**跑一次任务的东西，不是常驻服务。历史上它们是被 agent
+"为了等某个长任务"临时起的，起完就忘了关，于是你关掉 agent 后它们还在跑。
+所以 `kit.ps1 start watchdog` **故意不做事**（只提示你一句）：想跑守夜就明确去跑那个具体脚本，
+跑完用 `kit.ps1 stop watchdog` 收尾。**没有"顺手帮你起一个"这种入口了** —— 这正是你的抱怨源头。
+
+---
+
+## 5. 设计上的 4 条硬保险（别"简化"掉）
+
+1. **探活是真连 TCP**，不看进程在不在。所以能区分 `UP` 和 `HUNG`。
+   （经验：`curl --retry` 治不了"进程活着但已卡死"；`Get-NetTCPConnection` 还可能静默返回空。)
+2. **stop 只认"入口脚本"，绝不按裸关键词扫进程**：只有命令行里那个**以 `_` 开头的脚本文件名**
+   （`_watchdog.mjs` / `_tNN-...-watch...`）才算数，因此**它永远杀不掉自己**，也不会误杀只是"提到这个文件名"的进程。
+3. **绝不把 agent 宿主当看门狗杀**：agent 启动的进程命令行里带着整段脚本正文
+   （含 `dsh-subprocess-local`），会被显式排除 —— 否则"关看门狗"会把 agent 自己关掉。
+4. **每个动作前后各打一次状态**，你能看见"真的关掉了"；`-DryRun` 只打印不执行。
+
+⚠️ 已知遗留：项目根目录原有的 `_stop-watchers.ps1` 用的是**早期版本的匹配逻辑**，有两个实测漏判/误判（都在 `kit.ps1` 里修掉了）：
+1. 它只取命令行里"**第一个**像脚本的 token"——遇到 `cmd /c ""node.exe" "script"` 这种带引号的启动方式，
+   第一个 token 是 `node.exe`（或 `cmd.exe`），于是**真看门狗被漏判**（引号还会挂在 token 尾巴上，破坏 `.mjs$` 锚定）。
+   正解：去掉所有引号 + 扫**全部** token。
+2. 反过来，DSH 的 shell 命令行形如 `powershell.exe -Command "<整段脚本正文>"`，
+   只要正文里出现过看门狗文件名，**shell 自己就会被当成看门狗** —— 停它 = 把 agent 自己关掉
+   （实测退出码 `4294967295`，且后面语句全不执行）。正解：**排除带 `-Command` 的进程**；
+   真·脱离看门狗是 `node.exe "...\_tNN-...-watch.mjs"`，不带 `-Command`，所以零损失。
+建议下一步把 `_stop-watchers.ps1` 改成转调 `kit.ps1 stop watchdog`，避免两套逻辑继续漂移。
+
+---
+
+## 6. 环境事实（排错时先看这三条）
+
+- **日志**：工作台 `D:\dsh\script-to-video-ui\n2v-workbench.log`；工坊 `...\stv-server.log`；
+  ComfyUI `D:\dsh\comfy-out.log` / `comfy-err.log`（**`comfy-err.log` 里应有 `Using sage attention`**）；
+  ComfyUI 重启记录 `D:\dsh\comfy-restart-accel.log`（含 `READY after Ns`）。
+- **"逃逸启动"是什么意思**：用 WMI（`Win32_Process.Create`）起进程，父进程是系统服务 `WmiPrvSE.exe`，
+  所以这些服务**能活过 DSH 重启**；反过来它们也不会随 agent 关闭而消失 —— 这就是必须有个统一停止入口的原因。
+- **本机只有 Windows PowerShell 5.1（没有 pwsh 7）**：`.ps1` 一律**纯 ASCII**（`kit.ps1` 已保证：22176 字节、零非 ASCII 字符、无 BOM）。
