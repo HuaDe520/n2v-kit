@@ -1,0 +1,388 @@
+# kit.ps1 -- ONE control entry point for every resident process of this kit.
+#
+# WHY THIS EXISTS (user complaint, verbatim):
+#   "the watchdog also gets started by the agent on its own, and after I close the agent
+#    I have no way to stop the watchdog by hand"  /  "the confirm panel, the gate and the
+#    watchdog have no unified management".
+#   Root cause: 4 resident things live in 3 different places, each started by a different
+#   ad-hoc command, and the detached watchdogs had no stop path at all.
+#
+# USAGE:
+#   powershell -ExecutionPolicy Bypass -File kit.ps1 status
+#   powershell -ExecutionPolicy Bypass -File kit.ps1 start  [name|all]
+#   powershell -ExecutionPolicy Bypass -File kit.ps1 stop   [name|all]
+#   powershell -ExecutionPolicy Bypass -File kit.ps1 restart [name|all]
+#   powershell -ExecutionPolicy Bypass -File kit.ps1 stop all -DryRun     # plan only, no action
+#
+# NAMES: workbench | workshop | comfy | watchdog | all
+#
+# DESIGN RULES (each learned the hard way -- do not "simplify" them away):
+#  1) LIVENESS IS A TCP CONNECT, NOT A PROCESS. Experience #132 (4): "curl --retry cannot cure
+#     a process that is alive but hung", and a watchdog-era note that Get-NetTCPConnection can
+#     silently return nothing. So: process table AND a real TCP connect, reported separately.
+#  2) STOP ANCHORS ON THE ENTRY SCRIPT, NEVER ON A BARE KEYWORD. Experience #39 / #132 (3):
+#     matching a command line by substring also matches the CALLER's own command line, so you
+#     kill yourself (exit code 4294967295, and every later statement silently never runs).
+#     A token only counts if it ENDS in .mjs/.ps1/.js and the whole token matches the anchored
+#     entry pattern -- the same rule as the existing _stop-watchers.ps1, reused, not reinvented.
+#  3) self is excluded explicitly, by PID, in addition to rule 2.
+#  4) START ESCAPES THE CALLER'S JOB OBJECT via Win32_Process.Create (WmiPrvSE.exe is a service),
+#     so the service survives a DSH restart. Same mechanism as start-workbench-escaped.ps1.
+#  5) EVERY ACTION PRINTS STATE BEFORE AND AFTER, so the user can SEE that it really stopped.
+#  6) -DryRun performs zero mutations: it prints the exact command lines it would run.
+#
+# NOTE: pure ASCII on purpose. A .ps1 holding non-ASCII and saved as BOM-less UTF-8 is a
+# guaranteed crash on Windows PowerShell 5.1 (experience #39 / #104 / #132 (1) / encoding-paths.md).
+# This machine has NO pwsh 7 -- only powershell.exe 5.1.
+
+[CmdletBinding()]
+param(
+    [Parameter(Position = 0)]
+    [ValidateSet('status', 'start', 'stop', 'restart', 'help')]
+    [string]$Action = 'status',
+
+    [Parameter(Position = 1)]
+    [string]$Target = 'all',
+
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = 'Continue'
+
+# ---------------------------------------------------------------------------
+# Fixed locations of this machine (absolute; never rely on cwd -- experience #115)
+# ---------------------------------------------------------------------------
+$ProjectDir   = 'D:\dsh\n2v-projects\' + [char]0x9AD8 + [char]0x6B66 + [char]0x4E07 + [char]0x65CF + [char]0x6211 + [char]0x5728 + [char]0x6A21 + [char]0x62DF + [char]0x4E2D + [char]0x98DE + [char]0x5347 + [char]0x672A + [char]0x6765
+$SkillWorkbench = 'C:\Users\Administrator\.agents\skills\novel-to-video\tools\serve-workbench.mjs'
+$NvmNode        = 'C:\nvm4w\nodejs\node.exe'
+$StvServer      = 'D:\dsh\script-to-video-ui\stv-server.mjs'
+$ComfyRestart   = 'D:\dsh\comfy-restart-accel.ps1'
+$PSexe          = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$StopWatchersOld = Join-Path $ProjectDir '_stop-watchers.ps1'
+$WorkbenchLog   = 'D:\dsh\script-to-video-ui\n2v-workbench.log'
+$WorkshopLog    = 'D:\dsh\script-to-video-ui\stv-server.log'
+$ComfyLog       = 'D:\dsh\comfy-restart-accel.log'
+
+function Resolve-NodeExe {
+    if (Test-Path $NvmNode) { return $NvmNode }
+    return 'node'
+}
+
+# ---------------------------------------------------------------------------
+# Entry-script anchored process matching (see DESIGN RULE 2)
+# ---------------------------------------------------------------------------
+$WatchEntryPatterns = @(
+    '_watchdog\.mjs',
+    '_t\d+-night-watch\.mjs',
+    '_t\d+-render-watch\.mjs',
+    '_t\d+-watch[a-z0-9-]*\.ps1',
+    '_t\d+-handoff-when-ready\.ps1'
+)
+$WatchEntryRe = ($WatchEntryPatterns -join '|')
+
+# Returns the entry script token of a command line, or $null.
+# Only tokens that look like a script path count; the FIRST such token wins.
+function Get-EntryToken {
+    param([string]$CommandLine)
+    if (-not $CommandLine) { return $null }
+    foreach ($tok in ($CommandLine -split '\s+')) {
+        $t = $tok.Trim('"').Trim("'")
+        if ($t -match '\.(mjs|ps1|js|cmd|exe)$') { return $t }
+    }
+    return $null
+}
+
+function Get-ProcsByEntryRe {
+    param([string]$Pattern)
+    $out = @()
+    foreach ($p in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+        if ($p.ProcessId -eq $PID) { continue }                 # DESIGN RULE 3
+        $entry = Get-EntryToken $p.CommandLine
+        if (-not $entry) { continue }
+        if ($entry -match $Pattern) {
+            $out += [pscustomobject]@{ pid = $p.ProcessId; entry = $entry; cmd = $p.CommandLine }
+        }
+    }
+    return $out
+}
+
+# ComfyUI is a python program: match the entry *script argument* main.py of the ComfyUI tree.
+function Get-ComfyProcs {
+    $out = @()
+    foreach ($p in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+        if ($p.ProcessId -eq $PID) { continue }
+        $cl = $p.CommandLine
+        if (-not $cl) { continue }
+        if ($cl -match 'ComfyUI[\\/]+main\.py' -or ($cl -match 'main\.py' -and $cl -match '--port\s+8188')) {
+            $out += [pscustomobject]@{ pid = $p.ProcessId; entry = 'ComfyUI\main.py'; cmd = $cl }
+        }
+    }
+    return $out
+}
+
+# ---------------------------------------------------------------------------
+# Liveness: real TCP connect (see DESIGN RULE 1)
+# ---------------------------------------------------------------------------
+function Test-PortOpen {
+    param([int]$Port, [int]$TimeoutMs = 700)
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $iar = $client.BeginConnect('127.0.0.1', $Port, $null, $null)
+        if (-not $iar.AsyncWaitHandle.WaitOne($TimeoutMs, $false)) { return $false }
+        $client.EndConnect($iar)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        try { $client.Close() } catch {}
+    }
+}
+
+function Get-PortOwner {
+    param([int]$Port)
+    $c = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+    if ($c.Count -eq 0) { return $null }
+    return ($c | Select-Object -First 1).OwningProcess
+}
+
+# ---------------------------------------------------------------------------
+# Service model
+# ---------------------------------------------------------------------------
+function Get-Services {
+    $node = Resolve-NodeExe
+    $wbCmd = 'cmd /c ""' + $node + '" "' + $SkillWorkbench + '" "D:\dsh\n2v-projects" 8898 >> "' + $WorkbenchLog + '" 2>&1"'
+    $wsCmd = 'cmd /c "set STV_OUTPUT_ROOT=D:\dsh\output&& "' + $node + '" "' + $StvServer + '" >> "' + $WorkshopLog + '" 2>&1"'
+    $cfCmd = 'cmd /c "' + $PSexe + ' -NoProfile -ExecutionPolicy Bypass -File ' + $ComfyRestart + '"'
+
+    return @(
+        [pscustomobject]@{
+            name = 'workbench'; port = 8898; kind = 'svc'
+            desc = 'novel-to-video workbench (serve-workbench.mjs)'
+            entryRe = 'serve-workbench\.mjs'; startCmd = $wbCmd; agentStarted = $true
+        }
+        [pscustomobject]@{
+            name = 'workshop'; port = 8899; kind = 'svc'
+            desc = 'script-to-video workshop UI (stv-server.mjs, needs STV_OUTPUT_ROOT)'
+            entryRe = 'stv-server\.mjs'; startCmd = $wsCmd; agentStarted = $true
+        }
+        [pscustomobject]@{
+            name = 'comfy'; port = 8188; kind = 'svc'
+            desc = 'ComfyUI (python main.py --use-sage-attention)'
+            entryRe = 'ComfyUI[\\/]+main\.py'; startCmd = $cfCmd; agentStarted = $false
+        }
+        [pscustomobject]@{
+            name = 'watchdog'; port = 0; kind = 'guard'
+            desc = 'detached watchdogs (_watchdog.mjs / _tNN-*-watch*) -- no stop path of their own'
+            entryRe = $WatchEntryRe; startCmd = $null; agentStarted = $true
+        }
+    )
+}
+
+function Select-Services {
+    param($All, [string]$Which)
+    if (-not $Which -or $Which -eq 'all') { return $All }
+    $hit = @($All | Where-Object { $_.name -eq $Which })
+    if ($hit.Count -eq 0) {
+        Write-Host ("unknown name '{0}' -- valid: {1}, all" -f $Which, (($All | ForEach-Object { $_.name }) -join ' | ')) -ForegroundColor Red
+        exit 2
+    }
+    return $hit
+}
+
+# Current observed state of one service.
+function Get-SvcState {
+    param($svc)
+    $st = [pscustomobject]@{
+        svc = $svc; portOpen = $false; portPid = $null
+        procs = @(); entryCount = 0
+    }
+    if ($svc.port -gt 0) {
+        $st.portOpen = Test-PortOpen -Port $svc.port
+        $st.portPid = Get-PortOwner -Port $svc.port
+    }
+    if ($svc.name -eq 'comfy') {
+        $st.procs = @(Get-ComfyProcs)
+    } else {
+        $st.procs = @(Get-ProcsByEntryRe -Pattern $svc.entryRe)
+    }
+    $st.entryCount = $st.procs.Count
+    return $st
+}
+
+function Format-Pid {
+    param($v)
+    if ($null -eq $v -or $v -eq '') { return '-' }
+    return [string]$v
+}
+
+# ---------------------------------------------------------------------------
+# status: one table, real liveness
+# ---------------------------------------------------------------------------
+function Show-Status {
+    param($Svcs, [string]$Title = 'SERVICE STATUS')
+    $svcs = @($Svcs)
+    $states = @()
+    foreach ($s in $svcs) { $states += (Get-SvcState -svc $s) }
+
+    Write-Host ''
+    Write-Host ('=== ' + $Title + '  (' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ') ===') -ForegroundColor Cyan
+    Write-Host ('{0,-10} {1,-6} {2,-8} {3,-8} {4,-9} {5}' -f 'NAME', 'PORT', 'PROC', 'LISTEN', 'VERDICT', 'PID / ENTRY')
+    Write-Host ('-' * 96)
+    foreach ($st in $states) {
+        $svc = $st.svc
+        $pidTxt = Format-Pid $st.portPid
+        $alive = ($st.entryCount -gt 0) -or ($null -ne $st.portPid)
+
+        if ($svc.kind -eq 'guard') {
+            $verdict = if ($st.entryCount -eq 0) { 'clean' } else { 'RUNNING' }
+            $state = if ($st.entryCount -eq 0) { 'no' } else { 'yes' }
+            $detail = if ($st.entryCount -eq 0) { '-' } else { (($st.procs | ForEach-Object { [string]$_.pid }) -join ',') + '  ' + $st.procs[0].entry }
+            Write-Host ('{0,-10} {1,-6} {2,-8} {3,-8} {4,-9} {5}' -f $svc.name, '-', $state, '-', $verdict, $detail) -ForegroundColor $(if ($st.entryCount -eq 0) { 'Green' } else { 'Yellow' })
+        } else {
+            $procTxt = if ($st.entryCount -gt 0) { 'yes' } else { 'no' }
+            $listenTxt = if ($st.portOpen) { 'yes' } else { 'no' }
+            if ($st.portOpen) {
+                $verdict = 'UP'
+                $color = 'Green'
+            } elseif ($alive) {
+                $verdict = 'HUNG'
+                $color = 'Red'
+            } else {
+                $verdict = 'DOWN'
+                $color = 'DarkGray'
+            }
+            $detail = $pidTxt
+            if ($st.entryCount -gt 0 -and $null -ne $st.portPid -and ($st.procs | Where-Object { $_.pid -eq $st.portPid })) {
+                $detail = 'entry ' + (($st.procs | ForEach-Object { [string]$_.pid }) -join ',')
+            } elseif ($st.entryCount -gt 0 -and $null -eq $st.portPid) {
+                $detail = 'entry ' + (($st.procs | ForEach-Object { [string]$_.pid }) -join ',') + ' (not listening)'
+            } elseif ($st.entryCount -eq 0 -and $null -ne $st.portPid) {
+                $detail = $pidTxt + ' (port owner is NOT the expected entry script)'
+            }
+            Write-Host ('{0,-10} {1,-6} {2,-8} {3,-8} {4,-9} {5}' -f $svc.name, $svc.port, $procTxt, $listenTxt, $verdict, $detail) -ForegroundColor $color
+        }
+    }
+    Write-Host ('-' * 96)
+    Write-Host 'PROC=process/entry-script seen   LISTEN=real TCP connect to 127.0.0.1:port   UP=serving   HUNG=alive but not accepting   DOWN=not running'
+    Write-Host 'watch-* processes are matched by ENTRY SCRIPT only (never by bare keyword), so this script can not kill itself.'
+}
+
+# ---------------------------------------------------------------------------
+# start: escape the caller's job object (DESIGN RULE 4)
+# ---------------------------------------------------------------------------
+function Start-OneService {
+    param($svc, [switch]$Dry)
+    Write-Host ('  start ' + $svc.name + ' : ' + $svc.desc) -ForegroundColor Cyan
+    if ($svc.kind -eq 'guard') {
+        Write-Host '    (watchdog is not startable by hand on purpose -- see RUNTIME.md)' -ForegroundColor DarkGray
+        return
+    }
+    if (-not $svc.startCmd) { Write-Host '    no start command defined' -ForegroundColor Red; return }
+    Write-Host ('    escaped command line: ' + $svc.startCmd) -ForegroundColor DarkGray
+    if ($Dry) { Write-Host '    [DryRun] not executed' -ForegroundColor Yellow; return }
+    try {
+        $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $svc.startCmd }
+        if ($r.ReturnValue -eq 0) {
+            Write-Host ('    OK  started outside the DSH job object (PID ' + $r.ProcessId + ')') -ForegroundColor Green
+        } else {
+            Write-Host ('    ERR WMI create failed, ReturnValue=' + $r.ReturnValue) -ForegroundColor Red
+        }
+    } catch {
+        Write-Host ('    ERR WMI create threw: ' + $_.Exception.Message) -ForegroundColor Red
+    }
+}
+
+# ---------------------------------------------------------------------------
+# stop: port owner first, then entry-script anchored sweep (DESIGN RULE 2)
+# ---------------------------------------------------------------------------
+function Stop-OneService {
+    param($svc, [switch]$Dry)
+    Write-Host ('  stop ' + $svc.name + ' : ' + $svc.desc) -ForegroundColor Cyan
+
+    $victims = @()
+    if ($svc.port -gt 0) {
+        $opid = Get-PortOwner -Port $svc.port
+        if ($null -ne $opid) {
+            $victims += [pscustomobject]@{ pid = [int]$opid; why = ('listening on ' + $svc.port) }
+        }
+    }
+    $procs = @()
+    if ($svc.name -eq 'comfy') { $procs = @(Get-ComfyProcs) } else { $procs = @(Get-ProcsByEntryRe -Pattern $svc.entryRe) }
+    foreach ($p in $procs) {
+        if ($null -eq ($victims | Where-Object { $_.pid -eq $p.pid })) {
+            $victims += [pscustomobject]@{ pid = $p.pid; why = ('entry ' + $p.entry) }
+        }
+    }
+
+    if ($victims.Count -eq 0) {
+        Write-Host '    nothing to stop (not running)' -ForegroundColor DarkGray
+        return
+    }
+    foreach ($v in $victims) {
+        Write-Host ('    would Stop-Process -Id ' + $v.pid + ' -Force   [' + $v.why + ']') -ForegroundColor Yellow
+    }
+    if ($Dry) { Write-Host '    [DryRun] not executed' -ForegroundColor Yellow; return }
+
+    foreach ($v in $victims) {
+        if ($v.pid -eq $PID) { Write-Host '    SKIP self' -ForegroundColor Red; continue }
+        try {
+            Stop-Process -Id $v.pid -Force -ErrorAction Stop
+            Write-Host ('    OK  stopped pid=' + $v.pid) -ForegroundColor Green
+        } catch {
+            Write-Host ('    ERR cannot stop pid=' + $v.pid + ': ' + $_.Exception.Message) -ForegroundColor Red
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+if ($Action -eq 'help') {
+    Write-Host ''
+    Write-Host 'kit.ps1 -- one control entry for workbench(8898) / workshop(8899) / comfy(8188) / watchdog'
+    Write-Host ''
+    Write-Host '  kit.ps1 status'
+    Write-Host '  kit.ps1 start   [workbench|workshop|comfy|watchdog|all]'
+    Write-Host '  kit.ps1 stop    [workbench|workshop|comfy|watchdog|all]'
+    Write-Host '  kit.ps1 restart [workbench|workshop|comfy|watchdog|all]'
+    Write-Host '  add -DryRun to print the plan without doing anything'
+    Write-Host ''
+    exit 0
+}
+
+$all = @(Get-Services)
+$sel = @(Select-Services -All $all -Which $Target)
+
+if ($Action -eq 'status') {
+    Show-Status -Svcs $sel -Title 'SERVICE STATUS'
+    Write-Host ''
+    exit 0
+}
+
+# Every mutating action prints state BEFORE and AFTER (DESIGN RULE 5).
+if ($DryRun) { Write-Host ''; Write-Host '[DryRun] no process will be started or stopped' -ForegroundColor Yellow }
+Show-Status -Svcs $sel -Title ('BEFORE ' + $Action)
+
+Write-Host ''
+switch ($Action) {
+    'start' { foreach ($s in $sel) { Start-OneService -svc $s -Dry:$DryRun } }
+    'stop' { foreach ($s in $sel) { Stop-OneService -svc $s -Dry:$DryRun } }
+    'restart' {
+        foreach ($s in $sel) {
+            if ($s.kind -eq 'guard') {
+                Write-Host ('  restart ' + $s.name + ' : stop only (watchdogs are start-on-demand)') -ForegroundColor Cyan
+                Stop-OneService -svc $s -Dry:$DryRun
+            } else {
+                Stop-OneService -svc $s -Dry:$DryRun
+                if (-not $DryRun) { Start-Sleep -Seconds 3 }
+                Start-OneService -svc $s -Dry:$DryRun
+            }
+        }
+    }
+}
+
+if (-not $DryRun) { Start-Sleep -Seconds 2 }
+Show-Status -Svcs $sel -Title ('AFTER ' + $Action)
+Write-Host ''
+if ($DryRun) { Write-Host '[DryRun] nothing was changed' -ForegroundColor Yellow; Write-Host '' }
+exit 0

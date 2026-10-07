@@ -1,0 +1,8 @@
+{
+  "name": "@dsh-local/ask-gate",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./gate-v1.js",
+  "description": "问询门控：向用户提问（ask_user_question）之前拦一次，要求先自证『原文/规范/网络』三处已穷尽，并把已决事项账本怼到眼前。静态 host 半边随 DSH 启动自动挂载，重启长效。"
+}

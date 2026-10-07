@@ -1,0 +1,40 @@
+BAK CANDIDATES: 32
+35065	34.2	experience\MAINTENANCE.md.bak-gen25
+40538	73.8	experience\by-scene\anima-image.md.bak-t26-exp4
+22043	95.4	experience\by-scene\ffmpeg-assemble.md.bak-gen25-138
+19385	114.3	experience\by-scene\ffmpeg-assemble.md.bak-gen25-move137
+24753	138.5	experience\by-scene\ffmpeg-assemble.md.bak-t26
+29135	166.9	experience\by-scene\ffmpeg-assemble.md.bak-t26-exp2
+31435	197.6	experience\by-scene\ffmpeg-assemble.md.bak-t26-exp5
+33870	230.7	experience\by-scene\ffmpeg-assemble.md.bak-t26-exp6
+36296	266.1	experience\by-scene\ffmpeg-assemble.md.bak-t28-exp1
+37654	302.9	experience\by-scene\ffmpeg-assemble.md.bak-t28-exp2
+38835	340.8	experience\by-scene\ffmpeg-assemble.md.bak-t28-move147
+42587	382.4	experience\by-scene\h3-video.md.bak-gen25-137
+45245	426.6	experience\by-scene\h3-video.md.bak-gen25-move137
+42939	468.5	experience\by-scene\h3-video.md.bak-t26
+32452	500.2	experience\by-scene\handwritten-data.md.bak-t28-exp149
+31271	530.8	experience\by-scene\handwritten-data.md.bak-t28-fix147
+36242	566.2	experience\by-scene\pipeline-accounts.md.bak-gen25-136
+39442	604.7	experience\by-scene\pipeline-accounts.md.bak-t26-exp3
+41954	645.6	experience\by-scene\pipeline-accounts.md.bak-t28-exp3
+43204	687.8	experience\by-scene\pipeline-accounts.md.bak-t29-exp150
+5547	693.3	experience\user-profile.md.bak-t26
+13254	706.2	plugins\cost-gate\index.js.v1-bak-20260913
+15587	721.4	plugins\cost-gate\index.js.v2-bak-20260913
+36411	757.0	plugins\cost-gate\rules.json.bak-20260923-split
+39412	795.5	plugins\cost-gate\rules.json.bak-20261007-review
+27407	822.2	plugins\cost-gate\rules.json.bak-before-tpl
+36482	857.9	plugins\cost-gate\rules.json.bak-userreq
+90408	946.1	skills\novel-to-video\SKILL.md.bak-20260913
+49441	994.4	skills\novel-to-video\templates\workbench.template.html.bak-20260913
+103934	1095.9	skills\novel-to-video\tools\serve-workbench.mjs.bak-20260912-gen10
+108214	1201.6	skills\novel-to-video\tools\serve-workbench.mjs.bak-20260913-gen19
+69933	1269.9	skills\script-to-video\SKILL.md.bak-20260913
+TOTAL BAK BYTES=1300375 KB=1269.9
+
+PER GROUP:
+experience: n=21 bytes=709892 KB=693.3
+skills/novel-to-video: n=0 bytes=0 KB=0.0
+skills/script-to-video: n=0 bytes=0 KB=0.0
+plugins: n=6 bytes=168553 KB=164.6

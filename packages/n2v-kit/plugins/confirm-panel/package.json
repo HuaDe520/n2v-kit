@@ -1,0 +1,8 @@
+{
+  "name": "@dsh-local/confirm-panel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "description": "确认面板 v17 静态 host：confirm_submit 工具 + /confirm3 页面/API/图片路由 + 会话隔离持久化。客户端面板由动态插件（纯 UI，fetch /confirm3/api）提供。"
+}

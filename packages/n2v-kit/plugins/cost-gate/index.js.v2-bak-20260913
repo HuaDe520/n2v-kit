@@ -1,0 +1,258 @@
+// @dsh-local/cost-gate —— 「省 token 硬锚点」静态门控（host 半边）
+//
+// 目的：每次 agent 派子代理（subagent / subagent_fork）**之前**，把 9 条省 token 硬锚点
+//       + 派发前四问（带现场读数）自动怼到眼前 —— 靠机制，不靠记性。
+//
+// 静态插件：行在 %DSH_HOME%\profiles\web\cordis.patch.yml 的 insert 列表里（写法照 confirm-panel）。
+//
+// ⚠️ 生效方式（本部署 2026-09-13 实测）：web profile 的 patchReload=live，profile-boot 会挂
+//    @deepseek-ai/cordis-plugin-hmr 并 watchUserPatches ⇒ 改 cordis.patch.yml **秒级热重组，
+//    不必重启**（实测：加行后第一次派子代理即被拦，进程未重启）。
+//    但**本文件（插件代码）会不会随热更重载未验证** ⇒ 改代码后重启 DSH 最稳；重启也一定加载。
+//
+// 钩子契约（2026-09-13 用 cordis_inspect_query host/Event listEvents 核实，勿凭记忆改）：
+//   'tools/pre-execute'(this: Scoped<ToolRuntime>, exec: ToolExecution, next: () => Promise<PreToolDecision>)
+//     : Promise<PreToolDecision>                                 ← waterfall
+//   ToolExecution = { callId, rootCallId?, name, arguments, agent?, parent?, signal, token }
+//   PreToolDecision = { kind:'allow' } | { kind:'deny', reason } | { kind:'ask', reason? }
+//   ⚠️ 工具名在 exec.name（**不是** exec.toolName —— 实测按 toolName 写会永远不触发！）
+//      调用方 agent 在 exec.agent.id（SessionId）。实测值：exec.name='subagent'、
+//      exec.agent.id='session-…'、exec.arguments.prompt 为字符串。
+//   ⚠️ deny 的 reason 由注册表落成 `Error: <reason>` 的失败结果（dsh-tools lib/index.js
+//      materializeFinalResult），会进模型上下文并显示在会话里 —— 这正是「怼到眼前」的通道。
+//   ⚠️ ask：有审批通道时弹给用户；本部署审批被禁用/无通道时 serviceAsk 会退化成
+//      deny(ask.reason)，即同一段文字仍会到模型眼前。所以 ask 不会硬卡死，但默认不选它（要用户点）。
+//
+// 默认行为（mode=deny）：**同一会话每 90 秒只拦一次** —— 第一次调用被拦下并把锚点怼出去，
+//   模型读完**原样重发同一次调用即放行**（静默窗口内直接过）。既保证「每次派发前都见过锚点」，
+//   又不会死循环、不需要用户点任何东西。（实测：连拦两波，计数 1/6 → 2/6；重发即通。）
+//
+// 可调（环境变量，改完重启 DSH）：
+//   COST_GATE_MODE        deny（默认）| ask | warn（只写日志不拦）| off
+//   COST_GATE_TOOLS       默认 'subagent,subagent_fork'（可加 workflow,ralph）
+//   COST_GATE_QUIET_MS    静默窗口，默认 90000
+//   COST_GATE_MAX_DENIES  单会话最多拦几次，默认 6（兜底防死循环）
+//   COST_GATE_MIN_FREE_GB ④ 可用内存阈值，默认 6
+//   COST_GATE_SKILL       锚点来源文件，默认 n2v 技能 SKILL.md
+//   COST_GATE_DISABLE     置 1 = 完全关闭（插件仍挂载，只在日志里说明）
+//
+// ⚠️ 内容单一来源：锚点正文默认从技能 SKILL.md 的「🚨 省 token 硬锚点」一节**运行时读取**，
+//    技能里改了插件自动跟着改（不再硬编码两份）；读不到才退回内置兜底文本。
+//
+// ⚠️ ④ 的读数校准（2026-09-13 实测过，别当成误报）：os.freemem() 在 Windows 上就是
+//    「可用内存」（GlobalMemoryStatusEx.ullAvailPhys，与 perf counter \Memory\Available MBytes、
+//    任务管理器「可用」三者一致，实测 2.39 / 2.37 / 2.36 GB 对得上）。
+//    本部署常见结局：**ComfyUI（8188）常驻会占 10~18GB**（实测 18.5GB）⇒ 可用内存长期只有 2~3GB，
+//    ④ 会常态报 ❌。这不是插件误报 —— 是提示你要区分「常驻服务」与「跑飞进程」，见下面的提示行。
+
+import os from 'node:os'
+
+const DEFAULT_SKILL = 'C:\\Users\\Administrator\\.agents\\skills\\novel-to-video\\SKILL.md'
+const SECTION_KEY = '省 token 硬锚点'
+
+// 兜底文本（与技能 SKILL.md 该节同源；技能读不到时用，保证门控永不空转）
+const FALLBACK_ANCHORS = `🚨 派子代理前的省 token 硬锚点（技能核心 · 横切）
+ 1. 原文不进上下文：整本书按 2–4 个大块（每块 40–60 万 token ≈ 200–350 章）一次读完即落盘
+ 2. 一本书的 token 账：中文 1 字 ≈ 0.6–1 token；1000 章/200 万字 ≈ 150–210 万 token（放不进 1M 窗口）
+ 3. ❌ 反面教材：一章一代理实测烧 ¥17.52 / 1617 步；按"块"读只要 ¥2–4（贵 4~10 倍）
+ 4. 子代理硬上限：同时活跃 ≤2、单阶段累计 ≤5；本部署同进程运行 ⇒ 禁 fan-out（含 workflow 大规模扇出）
+ 5. 派发前四问：① 能脚本化吗 ② 粒度 ≥20 章（按块/卷）吗 ③ running 子代理 <2 吗 ④ 可用内存 ≥6GB 吗
+ 6. 长任务只回摘要：输出重定向落盘（> out.log 2>&1），主会话只留「路径 + 一句话结果」
+ 7. 替代优先级：脚本 > 单会话分块 > 少量子代理 >（禁用）大规模扇出
+ 8. 健康线：每步输入 ≤80k（样板 57k/步）；>150k/步 = 工作集失控
+ 9. 熔断信号：Memory Compression 异常增大 / 可用内存 <4GB / DSH 无响应 / 会话列表大量 running ⇒ 立即停派`
+
+function envNum(name, fallback) {
+  const raw = process.env[name]
+  if (raw === undefined || raw === '') return fallback
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? n : fallback
+}
+function envFlag(name) {
+  const raw = String(process.env[name] ?? '').trim().toLowerCase()
+  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on'
+}
+function envList(name, fallback) {
+  const raw = String(process.env[name] ?? '').trim()
+  const src = raw === '' ? fallback : raw
+  return src.split(',').map(s => s.trim()).filter(s => s !== '')
+}
+
+/** 截取 SKILL.md 里「🚨 省 token 硬锚点」那一节（到下一个 `## ` 标题为止），逐字不改写。 */
+function extractSection(text) {
+  const lines = String(text).split(/\r?\n/)
+  let start = -1
+  for (let i = 0; i < lines.length; i++) {
+    if (/^##\s/.test(lines[i]) && lines[i].includes(SECTION_KEY)) { start = i; break }
+  }
+  if (start < 0) return undefined
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^##\s/.test(lines[i])) { end = i; break }
+  }
+  const body = lines.slice(start, end).join('\n').trim()
+  return body === '' ? undefined : body
+}
+
+/** 超时兜底：现场读数拿不到就 fail-open（门控绝不因为读数卡住派发）。 */
+function withTimeout(promise, ms) {
+  return new Promise(resolve => {
+    let done = false
+    const timer = setTimeout(() => { if (!done) { done = true; resolve(undefined) } }, ms)
+    Promise.resolve(promise).then(
+      v => { if (!done) { done = true; clearTimeout(timer); resolve(v) } },
+      () => { if (!done) { done = true; clearTimeout(timer); resolve(undefined) } },
+    )
+  })
+}
+
+export default {
+  name: 'cost-gate',
+  apply(ctx) {
+    const mode = String(process.env.COST_GATE_MODE ?? 'deny').trim().toLowerCase()
+    const tools = new Set(envList('COST_GATE_TOOLS', 'subagent,subagent_fork'))
+    const quietMs = envNum('COST_GATE_QUIET_MS', 90000)
+    const maxDenies = envNum('COST_GATE_MAX_DENIES', 6)
+    const minFreeGb = envNum('COST_GATE_MIN_FREE_GB', 6)
+    const skillPath = String(process.env.COST_GATE_SKILL ?? DEFAULT_SKILL)
+    const disabled = envFlag('COST_GATE_DISABLE') || mode === 'off'
+
+    const lastGateAt = new Map() // sessionKey -> 上次被拦的时间戳
+    const denyCount = new Map()  // sessionKey -> 本会话累计拦截次数
+
+    // 锚点正文缓存（技能文件是单一来源；5 分钟刷新一次，失败则 60 秒内不重试）
+    let anchorsCache = { at: 0, text: undefined, ttl: 300000 }
+
+    async function anchorsText() {
+      const now = Date.now()
+      if (anchorsCache.text !== undefined && now - anchorsCache.at < anchorsCache.ttl) return anchorsCache.text
+      let text
+      try {
+        const fs = ctx.get('fs')
+        if (fs !== undefined) {
+          const target = await withTimeout(fs.resolve(skillPath), 2000)
+          if (target !== undefined) {
+            const raw = await withTimeout(fs.readText(target), 2000)
+            if (typeof raw === 'string') text = extractSection(raw)
+          }
+        }
+      } catch { /* 读不到就走兜底 */ }
+      if (text === undefined) {
+        anchorsCache = { at: now, text: FALLBACK_ANCHORS, ttl: 60000 }
+        return anchorsCache.text
+      }
+      anchorsCache = { at: now, text, ttl: 300000 }
+      return text
+    }
+
+    /** 派发前四问的现场读数（③ 活跃子代理数、④ 可用内存）—— 让门控是活的，不是一张贴纸。 */
+    async function liveReadout(exec) {
+      const out = { running: undefined, freeGb: undefined, totalGb: undefined }
+      try {
+        const free = os.freemem() / (1024 * 1024 * 1024)
+        const total = os.totalmem() / (1024 * 1024 * 1024)
+        if (Number.isFinite(free)) out.freeGb = free
+        if (Number.isFinite(total)) out.totalGb = total
+      } catch { /* ignore */ }
+      try {
+        const sub = ctx.get('subagents')
+        const id = exec.agent !== undefined ? exec.agent.id : undefined
+        if (sub !== undefined && id !== undefined) {
+          const kids = await withTimeout(sub.listChildren(id, exec.signal), 1500)
+          if (Array.isArray(kids)) {
+            out.running = kids.filter(k => k !== null && typeof k === 'object'
+              && k.kind === 'child' && k.activity === 'running').length
+          }
+        }
+      } catch { /* fail-open */ }
+      return out
+    }
+
+    function mark(ok, label, detail) {
+      return ok === undefined ? `❔ ${label} —— 读数不可用，请自行确认：${detail}`
+        : ok ? `✅ ${label} —— 现场读数：${detail}`
+          : `❌ ${label} —— 现场读数：${detail}`
+    }
+
+    async function buildReason(exec, attempt) {
+      const body = await anchorsText()
+      const live = await liveReadout(exec)
+      const running = live.running
+      const freeGb = live.freeGb
+      const totalGb = live.totalGb
+      const prompt = typeof exec.arguments === 'object' && exec.arguments !== null && typeof exec.arguments.prompt === 'string'
+        ? exec.arguments.prompt.replace(/\s+/g, ' ').trim().slice(0, 60)
+        : ''
+      const lines = []
+      lines.push('🚨 省 token 硬锚点门控（cost-gate · 静态插件）—— 本次调用被拦下 1 次，读完原样重发即通过')
+      lines.push('')
+      lines.push(`【这是门控，不是错误，也不是工具被禁用】你在派 ${exec.name} 之前必须先过这 9 条。`)
+      lines.push(`· 立刻把**同一次调用原样重发**即可通过（同一会话 ${Math.round(quietMs / 1000)} 秒内只拦一次，本会话已拦 ${attempt}/${maxDenies} 次）。`)
+      lines.push('· 若四问里有任何一条不满足 —— 不要重发，改为「脚本化」或「单会话分块」，那才是省 token 的正解。')
+      lines.push('')
+      lines.push(`【内容源】${skillPath} 的「${SECTION_KEY}」一节（运行时读取，逐字）`)
+      lines.push('──────────────────────────────────────────────')
+      lines.push(body)
+      lines.push('──────────────────────────────────────────────')
+      lines.push('【派发前四问 · cost-gate 现场自检】')
+      lines.push(' ① 能脚本化吗 —— 需自答（替代优先级：脚本 > 单会话分块 > 少量子代理；能脚本化就别派代理）')
+      lines.push(` ② 粒度 ≥20 章（按块/卷）吗 —— 需自答（本次：${exec.name}${prompt === '' ? '' : ` ／ prompt 开头「${prompt}」`}）`)
+      lines.push(` ${mark(running === undefined ? undefined : running < 2, '③ running 子代理 <2 吗', running === undefined ? '查不到（不阻塞）' : `${running} 个活跃`)}`)
+      const freeDetail = freeGb === undefined
+        ? '查不到（不阻塞）'
+        : `${freeGb.toFixed(1)} GB 可用${totalGb === undefined ? '' : ` / ${totalGb.toFixed(1)} GB 总`}`
+      lines.push(` ${mark(freeGb === undefined ? undefined : freeGb >= minFreeGb, `④ 可用内存 ≥${minFreeGb}GB 吗`, freeDetail)}`)
+      if (running !== undefined && running >= 2) lines.push(' ⚠️ ③ 已不满足：**现在不许再派**，先等已有子代理收尾（硬上限：同时活跃 ≤2、单阶段累计 ≤5）。')
+      if (freeGb !== undefined && freeGb < minFreeGb) {
+        lines.push(` ⚠️ ④ 已不满足：可用内存 <${minFreeGb}GB，派发会拖慢/撑崩同进程的 DSH（熔断线 <4GB）。`)
+        if (totalGb !== undefined && totalGb - freeGb >= 10) {
+          lines.push(' ↳ 本机总内存不小而可用很低 ⇒ **先分清「常驻服务」与「跑飞进程」再决定**：')
+          lines.push('   本部署常见的是 ComfyUI（8188）常驻占 10~18GB（正常常驻，不是泄漏）；查一下是谁占的：')
+          lines.push('   `Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 5 Name,Id,@{n=\'GB\';e={[math]::Round($_.WorkingSet64/1GB,1)}}`')
+          lines.push('   确认是常驻服务 ⇒ 按「本次只派 1 个、不新增并发」对待；是跑飞进程或低于 4GB 熔断线 ⇒ 停派。')
+        }
+      }
+      return lines.join('\n')
+    }
+
+    function prune() {
+      if (lastGateAt.size <= 200) return
+      const cut = Date.now() - quietMs * 10
+      for (const [k, t] of lastGateAt) if (t < cut) lastGateAt.delete(k)
+    }
+
+    ctx.on('tools/pre-execute', async (exec, next) => {
+      if (disabled) return next()
+      if (exec === null || typeof exec !== 'object') return next()
+      if (!tools.has(String(exec.name))) return next()
+
+      // 先让下游（沙箱 / hooks / 其它门禁）表态：别人已经拒了就不重复消费我的窗口
+      const downstream = await next()
+      if (downstream === null || typeof downstream !== 'object' || downstream.kind !== 'allow') return downstream
+
+      const key = exec.agent !== undefined && exec.agent.id !== undefined ? String(exec.agent.id) : '__global__'
+      const now = Date.now()
+      const last = lastGateAt.get(key)
+      const count = denyCount.get(key) ?? 0
+      if (last !== undefined && now - last < quietMs) return downstream // 刚怼过：放行（模型眼前已经有那 9 条）
+      if (count >= maxDenies) return downstream                          // 兜底：本会话拦够了，不再打扰
+
+      lastGateAt.set(key, now)
+      denyCount.set(key, count + 1)
+      prune()
+
+      const reason = await buildReason(exec, count + 1)
+      const line = `[cost-gate] GATE tool=${exec.name} mode=${mode} session=${key} attempt=${count + 1}/${maxDenies} quiet=${quietMs}ms`
+      if (mode === 'warn') {
+        console.log(line + ' (warn: 只记录，不拦)')
+        console.log(reason)
+        return downstream
+      }
+      console.log(line)
+      if (mode === 'ask') return { kind: 'ask', reason }
+      return { kind: 'deny', reason }
+    })
+
+    console.log(`[cost-gate] mounted v2 ${disabled ? '(DISABLED)' : ''} mode=${mode} tools=[${[...tools].join(',')}] quiet=${quietMs}ms maxDenies=${maxDenies} minFree=${minFreeGb}GB skill=${skillPath}`)
+  },
+}

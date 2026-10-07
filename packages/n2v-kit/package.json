@@ -1,0 +1,86 @@
+{
+  "name": "@dsh-local/n2v-kit",
+  "version": "0.1.0",
+  "description": "novel-to-video 工具链的配套插件集合（确认面板 / 省 token 门控 / 问询门控）。原先以\"手工丢进 node_modules\"的方式安装，本包把它规范化成一个可安装、可版本管理、可启用禁用的 DSH bundle。",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json",
+    "./plugins/ask-gate/gate-v1.js": {
+      "default": "./plugins/ask-gate/gate-v1.js"
+    },
+    "./plugins/cost-gate/gate-v5.js": {
+      "default": "./plugins/cost-gate/gate-v5.js"
+    },
+    "./plugins/confirm-panel/index.js": {
+      "default": "./plugins/confirm-panel/index.js"
+    },
+    "./plugins/confirm-panel-client/lib/index.js": {
+      "default": "./plugins/confirm-panel-client/lib/index.js"
+    },
+    "./plugins/confirm-panel-client/lib/client.js": {
+      "default": "./plugins/confirm-panel-client/lib/client.js"
+    }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    },
+    "compatibility": {
+      "dsh": ">=0.2.0-rc.1"
+    }
+  },
+  "dshhub": {
+    "schemaVersion": 1,
+    "displayName": "n2v-kit",
+    "summary": "novel-to-video 的配套插件：确认面板（host+client）、省 token 门控、问询门控。",
+    "categories": [
+      "工具链",
+      "门控",
+      "Web UI"
+    ],
+    "surfaces": [
+      "host",
+      "web"
+    ],
+    "capabilities": {
+      "provides": []
+    },
+    "compatibility": {
+      "dsh": ">=0.2.0-rc.1",
+      "node": ">=20"
+    },
+    "permissions": {
+      "network": []
+    }
+  },
+  "files": [
+    "lib",
+    "plugins",
+    "cordis.patch.yml",
+    "README.md",
+    "SWITCH.md"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OWNER/n2v-kit.git"
+  },
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "novel-to-video"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}
