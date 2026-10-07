@@ -1,0 +1,50 @@
+[
+ {
+  "file": "01-intake-read.md",
+  "title": "接书与阅读建档",
+  "when": "第一次接一本书 / 要导入正文 / 要做速读卡与骨架（伏笔表、梗词典、名场面、读者共识）",
+  "gates": "（建档产物：`_chk-n2v-spec.mjs` 阶段 1 段）"
+ },
+ {
+  "file": "02-assets.md",
+  "title": "资产库与描述规范",
+  "when": "要建角色卡 / 出定妆矩阵任一格 / 建场景净场图 / 建道具卡 / 改资产标注语法或术语表",
+  "gates": "`_chk-assets-manifest.mjs` ｜ `_qa-cell-gate.py`（交付前自检）"
+ },
+ {
+  "file": "03-episodes.md",
+  "title": "分集与段落级改编",
+  "when": "要排分集 / 写或改段落稿 / 过保真三红线（情节节点·伏笔·双关谐音梗）/ 交逐段确认",
+  "gates": "`_chk-n2v-spec.mjs` 阶段 5 段 ｜ `_chk-attribution.mjs`（台词归属）"
+ },
+ {
+  "file": "04-to-production.md",
+  "title": "交 script-to-video 出片",
+  "when": "一集要出片 / 生成输入包 03-input.md / 要把帧·视频·成片提交确认",
+  "gates": "`_chk-attribution.mjs` ｜ `_chk-n2v-spec.mjs` 阶段 7 段"
+ },
+ {
+  "file": "05-publish-feedback.md",
+  "title": "平台绑定 · 发布 · 观众反馈闭环",
+  "when": "要发布 / 登记每集视频链接 / 采样观众评论 / 做\"让子弹飞\"裁决",
+  "gates": "（暂无；反馈台账由人工核）"
+ },
+ {
+  "file": "06-workbench-handoff.md",
+  "title": "工作台 · 交接 · 账本与工具约定",
+  "when": "建或重建工作台 / 换代会话 / 写交接单 / 写项目经验 / 动共享库 / 省 token 约定",
+  "gates": "`_chk-skills-read.mjs` ｜ `_chk-status-fresh.mjs` ｜ `_chk-exp-rules.mjs`"
+ },
+ {
+  "file": "07-confirm-panel.md",
+  "title": "确认面板（各环节用法映射）",
+  "when": "要提交任何确认项到面板（confirm_submit）/ 给 stage 归类",
+  "gates": "（面板本身无门禁）"
+ },
+ {
+  "file": "08-tools-and-appendices.md",
+  "title": "自带工具 · 平台事实 · 产出物速查 · 维护日志",
+  "when": "要用技能自带工具 / 查平台链接与合规 / 查\"每阶段完成=哪些文件就位\" / 改技能本身",
+  "gates": "`_chk-n2v-spec.mjs`（**附录 A 的产物清单已被它逐项机检**）"
+ }
+]

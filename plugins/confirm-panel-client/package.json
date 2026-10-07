@@ -1,0 +1,22 @@
+{
+  "name": "@dsh-local/confirm-panel-client",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web"
+    }
+  },
+  "description": "确认面板 v21 静态客户端（composer 小面板持久化）：随 DSH 启动自动加载，重启不丢、无需批准。浏览器半边直接 fetch 静态 host 的 /confirm3/api 读写状态，无 host 半边。"
+}

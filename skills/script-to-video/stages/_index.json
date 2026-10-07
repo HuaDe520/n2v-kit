@@ -1,0 +1,68 @@
+[
+ {
+  "file": "01-input-collect.md",
+  "title": "输入收集与改写",
+  "when": "要开新项目问清参数 / 要改写剧本（详细化·隐晦处理·消除歧义）",
+  "gates": "（改写产物由人工核）"
+ },
+ {
+  "file": "02-storyboard.md",
+  "title": "自动分镜（含「说话人」必填字段）",
+  "when": "要切分镜 / 填分镜表 / 定镜号与时长 / **必须逐句标说话人**",
+  "gates": "`_chk-attribution.mjs`（台词归属四方互校）"
+ },
+ {
+  "file": "03-consistency.md",
+  "title": "角色一致性（角色卡·模板·服装串）",
+  "when": "要建角色卡 / 定固定描述模板 / 定服装串与换装点",
+  "gates": "（一致性由 `_qa-cell-gate.py` 兜）"
+ },
+ {
+  "file": "04-frames.md",
+  "title": "首尾帧生成（含本地模型与语言适配）",
+  "when": "要出首帧尾帧 / 选生图渠道与模型 / 决定提示词语言 / 做角色一致性手段（PhotoMaker·img2img·换脸）",
+  "gates": "`_qa-cell-gate.py`（交付前自检）｜ `_chk-assets-manifest.mjs`"
+ },
+ {
+  "file": "05-video.md",
+  "title": "视频生成（含 H3/Wan 原生音频与配音字幕）",
+  "when": "要出视频 / 选生视频平台 / 写运动提示词 / 做配音与字幕",
+  "gates": "`_chk-sync.py`（音画对轴）｜ `_chk-subtiming.py`（字幕）｜ `_music-probe.py`（幻觉BGM）"
+ },
+ {
+  "file": "06-deliver.md",
+  "title": "交付与成本报告",
+  "when": "一集要交付 / 出 preview.html / 写成本报告",
+  "gates": "（交付清单人工核）"
+ },
+ {
+  "file": "07-experience.md",
+  "title": "自主学习与经验沉淀",
+  "when": "一条经验要入库 / 要写项目经验快照 / 想让工坊界面随经验自动变",
+  "gates": "`_chk-exp-rules.mjs` ｜ `_exp-for.mjs --scan`"
+ },
+ {
+  "file": "08-handoff.md",
+  "title": "项目交接（压缩上下文续跑）",
+  "when": "要换代 / 写交接单 / 接手上代",
+  "gates": "`_chk-skills-read.mjs`"
+ },
+ {
+  "file": "09-confirm-panel.md",
+  "title": "确认面板（会话隔离机制）",
+  "when": "要提交/改确认面板 / 动面板插件代码 / 排面板样式",
+  "gates": "（改面板插件后须重启 DSH + 编译校验）"
+ },
+ {
+  "file": "10-tools-and-cost.md",
+  "title": "工具与执行约定 · 成本控制与省 token",
+  "when": "要用 B 站/whisper/浏览器桥等工具 / 要派子代理 / 要跑长任务 / 要下载大文件",
+  "gates": "`_cost-gate`（派子代理与长任务前打印硬锚点）"
+ },
+ {
+  "file": "11-faq.md",
+  "title": "常见问题",
+  "when": "遇到症状想快速定位（首尾帧跳变/画面粗糙/角色不一致/镜头超时）",
+  "gates": "（无）"
+ }
+]

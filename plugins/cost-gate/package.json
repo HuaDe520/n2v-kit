@@ -1,0 +1,8 @@
+{
+  "name": "@dsh-local/cost-gate",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "description": "省 token 硬锚点静态门控：每次派 subagent / subagent_fork 之前，自动把 9 条硬锚点 + 派发前四问（含现场读数）怼到眼前。静态 host 半边随 DSH 启动自动挂载，重启长效。"
+}

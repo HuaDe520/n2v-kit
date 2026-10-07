@@ -1,0 +1,234 @@
+# 分册 · 手写数据/开关 · 预检 · 编码 · 路径
+
+> ## 🚩 什么时候**必须**读我：**要写批次 JSON、加字段/开关、写脚本、动文件路径之前**
+> **怎么保证不靠记性**：跑 `node <项目>/_exp-for.mjs handwritten-data` —— 它会把本册打出来，并列出本场景必须跑的门禁。
+> 本场景相关门禁：`Get-ChildItem _batch*.json | % { ConvertFrom-Json }`（JSON 校验）
+> 规则来源：`stv-experience.md`（必读层）拆出的第 36~65 条；改动请改分册，并在必读层索引里保持指向。
+> ⚠️ **号段归属（2026-09-13 gen24）**：本册另有 **97 / 101~105 / 114 / 115**，以及 **132**（gen23 新增：
+> 中文路径＋Windows 脚本＋断点续传的四个坑）。**不涉及** 121/122/125/127 的让号（那两处在 `ffmpeg-assemble.md`
+> 与 `pipeline-accounts.md`，见那两册头部）。
+> ⚠️ 期待但没找到的规则号：57
+
+---
+
+36. **DSH 一升级，"工作台/看门狗"这类自研 RPC 客户端就会静默变瞎** —— 升级后第一件事是**验契约**（0.1.4→0.1.5 实测三处破坏性变更）：① 方法名**点号→斜杠**（`session.list`→`session/list`，旧名直接 **404**）② 载荷必须包成 `payload.args.<字段>`（`session/list` 用 `_request`，其余用 `request`；形状不对 → **HTTP 200 但 `ok:false`**）③ `session/prompt` 额外要 `requestId` ④ `session.history` **已被删除**（只剩 `session/page`）。**口诀：401=token 失效 / 404=方法名不对 / 200 而 `ok:false`=载荷形状不对**；修完必须**回读一次真实数值**（如 `pressureTokens`）才算修好。后果链：看门狗取不到用量 → 从不提醒/换代 → `/api/auto-handoff` **502** → 用户只好手工建会话+手工复制接手指令。
+
+37. **"换代"是有真副作用的操作：自检接口必须支持 dry-run，多步副作用必须"先做成、后改账"**：我为验证 502 直接 POST 真接口 ⇒ **当场把 gen4 换成了 gen5**；`autoSwitchProject` 旧顺序是「归档旧会话 → 建新会话 → 改绑定 → **最后**投递接手指令」，最后一步失败就留下**"已换代但没交接"**的半切换状态。→ 接口要能吃 `{"dry":true}`（只回执"会换成哪一代"）；**把最容易失败的一步放在"改账"之前**，让失败自动等价于"什么都没发生"。
+
+38. **要活过 DSH 重启的进程不能用 `Start-Process`**（DSH 的 shell 跑在 **Windows 作业对象**里，它启动的一切都随 DSH 一起死 —— 这就是"DSH 一重启 8188/8899/8898 全没了"的根因）→ **逃逸办法**：`Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='cmd /c xxx.cmd'}`（实际由 **WmiPrvSE.exe** 创建，不在调用方作业对象里）。本机已备 `start-workbench-escaped.ps1` / `start-watchdog-escaped.ps1`，照抄即可。
+
+39. **Windows 脚本/日志/进程三件套的编码与自匹配坑**：① **`.cmd` 必须 CRLF + 纯 ASCII**（LF-only 的批处理会**在错位偏移处重读自身**）；`timeout.exe` 可能被 Unix 版覆盖 → 用 `ping.exe -n` 当 sleep；最小 PATH 下 `powershell` 不在 PATH → 写全 `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` ② **`.ps1` 要么带 UTF-8 BOM、要么纯 ASCII**（PS 5.1 把无 BOM 的 UTF-8 当 GBK 读，中文注释会撕裂脚本）；PS 5.1 读 UTF-8 日志必须显式 `-Encoding UTF8`（**"日志是乱码"通常不是日志坏了**）③ 🔴 **`Stop-Process` 自匹配自杀**：用 `CommandLine -match '关键词'` 找进程时**调用方自己的命令行也含该关键词** → 会把自己杀掉（实测退出码 **4294967295**，连犯两次）⇒ 必须加 `-and $_.CommandLine -notmatch '\-Command'`（DSH 每个 shell 命令行都带 `-Command`）。
+
+40. **Node 脚本里取自身目录，绝不能用 `new URL(import.meta.url).pathname`**：中文/空格路径会被**百分号编码**（`D:\dsh\n2v-projects\高武…` → `…\%E9%AB%98%E6%AD%A6…`），脚本**不报错**、只是安静地把产物写进一个**假目录**（"文件明明写成功了却找不到"）。**正解**：`import { fileURLToPath } from 'node:url'` + `path.dirname(fileURLToPath(import.meta.url))`。**凡"路径经过一次编码/转义再落盘"的地方，都要回头 `existsSync` 验一次真实路径。**
+
+50. **JSON 里的 `copyTo` 正则被双重转义 = 静默失效**：写 `\\\\d`（JSON 里 4 个反斜杠）→ 解析成 `\\d` → `new RegExp()` 读作"**字面反斜杠 + 字母 d**" → **永远匹配不上**，而 `safeCopy` 只在"匹配到"时才跑 ⇒ **产物在产物目录里明明有、项目 `videos/` 里却一个没有，且没有任何报错**。**正解＝JSON 里写 2 个反斜杠**。**判据（必须做，别信"我写对了"）＝拿真实产物文件名反测每条规则**（本项目同一文件里 **7 条写对了、5 条写错了** —— 同一只手写的，**眼睛看不出来，只能机器反测**）。
+
+51. **批次总管「产物全齐就退出」，之后新登记的批次 = 无人看管**（实测总管 20:30:35 退出，而 gen6b 21:41、p001bv3/p010 22:18 才登记 ⇒ 21:55 第一条产物落地时**没有任何进程会收产物、发完成通知或续跑驱动**；三条都静默）。**正确动作**：登记新批次后**立刻确认总管在跑**（锁文件 PID 存活 / `_watch-batches.log` 有本轮时间戳）；已退出就用 WMI 逃逸重启（单实例锁 ⇒ 可无脑重复触发）。
+
+59. **"预检只提示、不阻断"会在硬规则级缺失上放行错误任务**（一次白跑 8 分钟 GPU）：尾帧因 BOM 没生成 → 预检只记成一条**提示项** → **H3 在缺尾帧的情况下照样提交并跑完**（违反硬规则 1），产物看起来一切正常（有 mp4、有音轨、时长对，**只有肉眼看画面才知道插值没有落点**）。**正解**：预检分两级 —— **硬规则级（缺首帧/缺尾帧/缺对白块）= 阻断提交**；风格建议级（没写 seed 之类）才只提示。**判据：这条缺失会不会必然导致产物返工？会，就阻断。** 同源教训：**"任务成功"与"任务正确"是两件事**。
+
+60. **PowerShell 的 `Set-Content -Encoding UTF8` 会写 BOM —— 读端必须 `utf-8-sig`**：`json.load(open(p, encoding="utf-8"))` 抛 `JSONDecodeError: Unexpected UTF-8 BOM` ⇒ "用 shell 生成 JSON、用脚本消费 JSON"的链路**静默断在第一步**。**正解**：① **JSON 一律用 write/edit 工具直接落盘**（无 BOM）② 消费端一律 `encoding="utf-8-sig"`（对无 BOM 文件同样安全）③ Node 端 `JSON.parse` 不吃 BOM，读文件先 `replace(/^\uFEFF/, '')`。**一般规律：跨工具链传结构化数据，写端与读端的编码约定要显式对齐，别指望默认值一致。**
+
+61. **批次 JSON 的 `_note` 里出现直双引号 = 整批炸在启动前，且看起来像"命令报错"**（连犯两次）：`node _vid-batch.mjs x.json` 只打一段 `SyntaxError: Expected ',' or '}'`，**任务压根没提交**（很容易误以为"已经在跑了"）。**正解**：批次 JSON 的所有叙述性字段一律用 `「」`；**提交前先跑一次全项目 JSON 校验**（`Get-ChildItem _batch*.json | % { ConvertFrom-Json }`，**已实测能在 1 秒内拦住**）。
+
+63. **模块顶层脚本里 `const` 函数有暂时性死区** —— 在定义之前调用会直接抛 `ReferenceError: Cannot access 'cueMarginV' before initialization`（`function foo(){}` **会**提升，`const foo = () => {}` **不会**）。**`node --check` 查不出来**（只查语法，本次正是 `--check` 过了、一跑才炸）。**正解**：① 把定义提到调用之前 ② 或**就在调用点内联**。一般规律：**别让后段的工具函数给前段的循环用。**
+
+64. **"路径/文件名"字段全项目只允许有一个解析函数 —— 多一套规则＝多一个静默失败入口**：新增的两条镜（现实补充镜 + 作为画中画素材的短视频）**一直被判"缺产物"而静默跳过**，两处独立原因：① 解析函数只查产物目录，而收产物逻辑 `copyTo` 早已把同一批产物**收进了项目目录** ⇒ **项目里明明有，却只在别处找**（与规则 33「产物在别处」正好反向同源）② 另一个字段我按"项目根相对路径"解释，而实际填的是**产物文件名** ⇒ 同一个字符串被两套基准解释。**对策**：先项目目录、再产物目录，**两处都找**；**所有路径字段复用同一个解析函数**。**判据**：`grep <新字段名>` 若只出现在"定义 + 缓存戳"两处 ⇒ **它根本没被实现**（见规则 65）。同源家族（本项目已四次）：`copyTo` 双转义、预检只提示不阻断、`gen` 写死在正则、**字段标了没实现**。
+
+65. **"手写的开关/字段"必须有机器反测 —— 只写在注释与缓存戳里＝没实现**：`muteSrc`（把某镜原音整体静音）**只出现在两处**：字段说明的注释、以及**缓存戳数组** ⇒ 标记它的镜头**行为上没有任何变化**，而缓存戳照样把它当"已生效的设置"记着 ⇒ **双重误导**。**正解**：加字段时立刻 `grep` 它出现在哪几行 —— **只有"定义 + 戳"两处 = 没实现**，必须有**第三处**是真正的代码分支；改完还要能在产物上**量出来**（例：该镜某时段 RMS 应从 **−30dB** 掉到 **−91dB**）。**一般规律：这个项目的静默失败，绝大多数出在"手写的数据结构/开关"上 —— 凡是手写的东西，都要有一个机器门禁去反测它**（正则反测、字段计数、抽帧量数值）。
+
+## 66-b. 🔴 **脚本三坑（gen15 一天内踩齐）：argv 不 slice、先删后验、python 打 emoji**（2026-09-12）
+- **argv**：`process.argv.find(a => !a.startsWith('--'))` 会返回 **argv[0] = node.exe**（不是用户参数）⇒
+  把可执行文件当输入读，报错长这样：`Unexpected token 'M', "MZ ..."`（PE 魔数）——**极易误判成"目标文件被写坏了"**，
+  我为此差点去恢复备份。**一律 `process.argv.slice(2)`。**
+- **先删后验**：一条清理命令的**正则没匹配上，却仍然执行了 `Remove-Item`** ⇒ 把源切片删了（所幸源图还在）。
+  **顺序一律"先复制/校验，再删"**；带删除的脚本默认 dry-run。
+- **编码**：Python 在 GBK 控制台**打印 emoji 直接抛 `UnicodeEncodeError: 'gbk' codec`**，脚本**跑一半退出**（不是跑完才报）。
+  本机跑 python 一律先 `$env:PYTHONIOENCODING='utf-8'`（或脚本里 `sys.stdout.reconfigure(encoding='utf-8')`）。
+- **同族**：硬规则 39（Windows 脚本三坑）、60（BOM）、61（JSON 引号）。**都是"看起来成功其实静默坏掉"那一类。**
+
+## 97. 🔴 **前端"取全局数据"是隐形越界 —— 工作台把别的项目的确认项（连图片）搬进了本项目**（2026-09-13 gen16）
+- **现象**（用户原话）：「**早就完结的苏心之恋的那个确认图还在那，明明我确认面板里都没有显示了，工作台不知道从哪搬过来的**」。
+- **根因**：工作台模板的 `loadConfirmsOverlay()` **拉的是全局 `/confirm3/api` 的全部会话**，判据是
+  `status==='pending' || 还有未决项 || 刚提交过` ⇒ **别的项目的历史组只要"组内还有没勾的项"就会被渲染进来**（含 `image`）。
+  `_chk-*` 这类门禁**完全看不到**（它不出现在任何账本里，只出现在浏览器里）。
+- **修法**：① `build-workbench.mjs` 从 `../.project-sessions.json` 读**本项目绑定会话 id** 注入 `DATA.boundSessionId`；
+  ② 模板**只认该会话**，查不到时退回全局并**明确显示警告**（不静默）；③ 加「超 N 天无活动 ⇒ 自动收进『历史/已归档』折叠区」
+  + 每卡「🕰 归档 / ↩ 取回」**手动**按钮（`localStorage` 纯本地，**不动任何账本**）；判据用 **`max(createdAt,updatedAt)`**（最后活动），两戳皆缺 ⇒ **不算旧**。
+- **效果**：CDP 实测 —— 浮层从"混入别项目"变为「只显示本项目会话 session-4254b9…」；合成数据（40 天无活动）验证：
+  该项从「待处理 0 组」移入「历史 1 组」并可手动取回；无真实 4xx 资源。
+- **复用点**：任何"项目级页面读全局状态"的前端。**一般规律：前端每读一个全局端点，都要先问"这是不是本项目的数据"** ——
+  这类越界**不报错、不进账本、门禁抓不到**，只能靠人看见。
+
+
+## 101. **PowerShell 生成的 JSON/文本文件带 BOM ⇒ Node 读它会报"JSON 不合法"，而文件看着完全正常**（2026-09-13 gen17）
+- **现象**：用 `Set-Content -Encoding UTF8` 写一个批次 JSON（内容无误），`node _stv-img-batch.mjs <它>` 立刻报
+  `SyntaxError: Unexpected token '﻿', "﻿{ "jobs":"... is not valid JSON` —— 报错里那个**看不见的字符**就是 BOM（`\uFEFF`）。
+  ⚠️ Windows PowerShell 5.1 的 `-Encoding UTF8` **默认写 BOM**（`utf8NoBOM` 才有），而 **Node 的 `JSON.parse` 不容忍 BOM**。
+- **对策**：① 写 JSON **一律用编辑器的写文件工具**（本项目实测无 BOM，`JSON.parse` 直接过）；
+  ② 必须在 shell 里生成时用 `[System.IO.File]::WriteAllText($p, $s, (New-Object System.Text.UTF8Encoding $false))`；
+  ③ 已经写坏的，`Get-Content -Raw` 读出再走 ① 重写（**不要**用 `Set-Content -Encoding UTF8` 修，会再带一次 BOM）。
+- **判据**：报错信息里出现 `Unexpected token '﻿'` 且**光标前是个像 `{` 的字符** ⇒ 先查 BOM（`Format-Hex` 看前 3 字节是否 `EF BB BF`）。
+- **复用点**：所有"shell 写文件 → Node/Python 读"的交接处。同族已知坑：硬规则 40（BOM）、41（JSON 引号）、66-b（GBK 控制台打印 emoji）。
+  📌 **一般规律：跨语言边界传文件时，"编码/前缀/换行"这三样是隐形契约，出问题时报错位置永远指不到真凶。**
+
+
+## 102. 🔴 **「门控」做成静态插件才叫自动 —— 动态插件重启即消失，"记得读"更不算机制**（2026-09-13 gen18／任务 17.5）
+- **动机**：9 条省 token 硬锚点已经放进技能**核心**（读得到），但**"到点会想起来"没解决** ——
+  用户追问「不是必须读的经验怎么保证犯过的错不再踩呢？」⇒ 分层的第三层必须是**强制层**。
+- **做法**：静态 host 插件 `@dsh-local/cost-gate` + `%DSH_HOME%\profiles\web\cordis.patch.yml` 的 insert 行（照 confirm-panel 写法）；
+  钩子 `tools/pre-execute`（waterfall，可 allow/deny/ask）。派 `subagent` / `subagent_fork` 时 deny 一次，把 9 条锚点当 reason 怼出去。
+- **四条硬结论（可复用）**：
+  1. **静态 vs 动态**：动态（`cordis_define`/`cordis_run`）**重启即消失**，只配当**探针**；长期能力必须落 **profile 组合行**。
+  2. **本部署 `patchReload=live`**：`profile-boot` 会挂 `@deepseek-ai/cordis-plugin-hmr` 并 `watchUserPatches` ⇒
+     **改 `cordis.patch.yml` 秒级热生效，不必重启**（实测：进程未重启〔PID 起于 23:56〕，加行后第一次派子代理就被拦）。
+     但**插件代码**是否随热更重载**未验证** ⇒ 改代码后重启最稳，重启也一定加载。
+  3. **字段名必须 Inspect 核实，别抄二手结论**：`tools/pre-execute` 的工具名在 **`exec.name`**，
+     **不是 `exec.toolName`** —— 按 handoff 里猜的 `toolName` 写会**永远不触发、且不报任何错**（最坏的一类 bug：静默失效）。
+     契约：`PreToolDecision = {kind:'allow'} | {kind:'deny',reason} | {kind:'ask',reason?}`；
+     **deny 的 reason 会落成 `Error: <reason>` 进模型上下文并显示在会话里** —— 这就是"怼到眼前"的通道。
+  4. **门控必须能自己解除**：deny 只拦一次（同会话 90 秒窗口 + 单会话上限兜底），reason 里**明说「原样重发即通过」**
+     ⇒ 既强制看到锚点，又**不死循环、不需用户点任何东西**。⚠️ `ask` 在审批被禁用的会话里会**退化成 deny**（`serviceAsk` 实测），不能当默认。
+- **判据**：**重启一次还在、且用户什么都不做就能看到，才算机制**；做不到这两条的都只是"文档"。
+- **复用点**：任何"把约定焊到动作上"的需求（本例：`_skill-for.mjs --gates` 是**不动运行时**的替代方案，留作双保险）。
+
+
+## 103. **本机"可用内存"常态只有 2~3GB（ComfyUI 常驻占 18GB）—— 别当泄漏，也别当唯一判据**（2026-09-13 gen18）
+- **实测**：总内存 **31.8GB**；ComfyUI（8188，python）工作集 **18.5GB**；**可用只有 2.4GB**；DSH 本体仅 0.58GB。
+- **三个口径互相对得上**（所以不是读数 bug）：`os.freemem()` **2.36** ／ `Win32_OperatingSystem.FreePhysicalMemory` **2.39**
+  ／ perf counter `\Memory\Available MBytes` **2.37** GB。（Node 在 Windows 上取 `GlobalMemoryStatusEx.ullAvailPhys`，就是"可用"。）
+- **推论**：省 token 硬锚点 ④「可用内存 ≥6GB 吗」在**本机是常态不满足**，不是异常 ——
+  ⚠️ 若门控/检查脚本直接拿它当红灯，就会**天天喊狼来了**，最后被无视（比没有更糟）。
+- **对策（判据）**：先分清**常驻服务**与**跑飞进程**再决定：
+  `Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 5 Name,Id,@{n='GB';e={[math]::Round($_.WorkingSet64/1GB,1)}}`
+  —— 占着的是 ComfyUI(8188) ⇒ **正常常驻**，按"本次只派 1 个、不新增并发"对待；
+  是别的进程跑飞，或可用**低于 4GB 熔断线** ⇒ **停派**。
+- **复用点**：所有把"资源阈值"写成硬判据的地方。**读数正确 ≠ 判据成立** —— 阈值必须按本机基线校准，否则机制会被自己的噪音废掉。
+
+
+## 104. 🔴 **本 harness 的「pwsh」其实就是 Windows PowerShell 5.1 —— 39 / 66-b / 101 三条编码坑的根因全在这一条**（2026-09-13 gen18）
+- **现象**：工具说明写的是 `pwsh -Command`，但 `$PSVersionTable` 实测 = **5.1.26100.9444 / PSEdition=Desktop**，
+  且 `Get-Command pwsh` **根本不存在**（本机只有 `powershell.exe`）。⇒ 那些"只有 PS 5.1 才成立"的坑
+  （`-Encoding UTF8` 写 BOM、无 BOM 的 UTF-8 被当 GBK 读、控制台 GBK 代码页）**在本 harness 上全部成立**；
+  这也解释了为什么"以为在 pwsh 7 上"却反复踩 39 / 66-b / 101。
+- **同日同机实测三条（可复现；判据＝前 3 字节 / 退出码 / 报错文案）**：
+  ① `'{"a":1}' | Set-Content -Encoding UTF8` ⇒ 产物前 3 字节 **EF BB BF**（带 BOM）；
+  ② **无 BOM** 的 UTF-8 `.ps1` 含中文 ⇒ `The string is missing the terminator`、**exit=1**（中文把引号撕裂）；同内容**带 BOM** ⇒ 正常 exit=0；
+  ③ `python -c "print('中文')"` ⇒ 输出 `????` 乱码；加 `$env:PYTHONIOENCODING='utf-8'` ⇒ 正常；打印 emoji 而**不加** ⇒ `UnicodeEncodeError: 'gbk' codec` 直接崩。
+- **对策**：把这台机器**当 PS 5.1 用** —— JSON/文本一律走编辑器的写文件工具；必须在 shell 里写就用
+  `[System.IO.File]::WriteAllText($p,$s,(New-Object System.Text.UTF8Encoding $false))`；`.ps1` 一律纯 ASCII；
+  跑 python 前先设 `PYTHONIOENCODING=utf-8`，中文多时**写成 .py 文件再跑**（别用 `-c` 内联）。
+- **§3 升级（第二次出现 ⇒ 写成门禁，已落地）**：这三条**已机检** —— 静态门控插件
+  `%DSH_HOME%\profiles\node_modules\@dsh-local\cost-gate` 的 **pitfall 门**会在你写出这三种命令时**拦一次并直接给修法**
+  （规则数据 `rules.json`，每条带 `verified` 实证；数据完整性由 `_chk-gate-rules.mjs` 兜）。
+- **复用点**：所有"以为自己在某个 shell / Python 版本上"的判断。**先量版本，再写判据** —— 版本假设错了，后面全是白工。
+
+## 105. 🔴 **改 `project.json` 这种"主数据文件"一律走脚本，别用编辑工具直接改字符串值**（2026-09-13 gen17）
+- **现象**：我在 `currentStage` 里写了 `\"脸高占画高\"`（想表达引号）—— **编辑/终端层的转义被求值了**，
+  落进文件的是**裸 `"`** ⇒ `project.json` **整份不能 `JSON.parse`**（`Expected ',' or '}' after property value`）。
+  **本项目没有 git**，一次手滑就毁主数据文件；而所有门禁（`_chk-n2v-spec` / `_chk-status-fresh` / 工作台重建）全都读它。
+- **对策（三条，都要）**：
+  ① **改 `project.json` 走脚本**：`JSON.parse` → 改字段 → `JSON.stringify(j,null,2)` 写临时文件 → `rename` → **回读校验**；
+  ② 脚本里的长文案**只用中文引号「」**，并在写盘前加一行守卫：`if (/"/.test(STAGE)) 拒绝写入`
+     —— 把"这个坑"变成机器拦得住的东西（元规则 3）；
+  ③ **已经写坏的抢救法**（`_repair-project-json.mjs` 已沉淀）：不要重写整个文件，**按字节定位那个字符串值**
+     （值起始引号之后、第一个「后面只跟空白或 `,`/`}` 的引号」之前），只替换这一段，其余一个字节不动，再回读。
+- **判据**：JSON 报错位置落在**某个长文本字段中间**、且错处前后是中文 ⇒ 先怀疑**裸引号**，别怀疑编码。
+- **复用点**：任何"agent 用编辑器改结构化主数据（json/yml/toml）"的场合。
+  📌 **一般规律：结构化文件里的长文案是"字符串数据"，不是"自由文本"** ——
+  凡是把自由文本塞进结构化文件的地方，都该由**序列化器**（`JSON.stringify`）负责转义，而不是靠人手写转义。
+
+## 114. 🔴 **`fetch` 发 JSON 不带 `charset=utf-8` ⇒ 请求体按 ASCII 编码 ⇒ 中文路径整段变 `?`**（2026-09-13 gen19 实测，本项目"自动交接 502"的真因）
+- **现象**：本项目**自动交接一直坏着，且报错完全指不到真凶**。`POST /api/auto-handoff` 返回 **502**，body：
+  ```
+  failed to create session "session-…": failed to ensure project directory
+    "D:\dsh\n2v-projects\?????????????" : ENOENT mkdir 'D:\dsh\n2v-projects\?????????????'
+  ```
+  🔴 **关键误导**：看到 `?????` 会本能怀疑"编码/代码页/GBK"之类，**但这次不是** ——
+  它是**请求体在传输前就被替换成 `?`**（ASCII 编码做不到的字符一律变 `?`）。
+- **根因（一行）**：`serve-workbench.mjs` 的 `dshCall()` 里
+  ```js
+  const headers = { 'content-type': 'application/json' };   // ❌ 少了 charset
+  ```
+  `fetch(url, { body })` 的 body 是**字符串**时，undici 会用 `content-type` 里的 charset 去编码它；
+  **没写 charset 就默认按 ASCII/latin1** ⇒ **非 ASCII 字符全部变成 `?`** ⇒ 服务端收到的是
+  `D:\dsh\n2v-projects\?????????????` ⇒ `mkdir` 一个不存在的假目录 ⇒ `ENOENT` ⇒ 上层 502。
+- **影响面（为什么值得单独记一条）**：**凡是项目名/路径含非 ASCII 的项目，自动交接、一键开工、换新会话全部失效**
+  —— 而且**失败信息指向"建目录失败"，与"HTTP 头少了 charset"看起来毫无关系**，
+  排查时极易往"磁盘权限/路径不存在"方向跑偏（我也先怀疑了目录，绕了一圈）。
+- **修法（最小改动）**：
+  ```js
+  const headers = { 'content-type': 'application/json; charset=utf-8' };   // ✅
+  ```
+  ⚠️ 改完**必须重启那个服务**（第 58 条：判据是"进程启动时间 > 文件 mtime"，不是"我改了文件"）。
+  本项目 8898 的重启脚本：`_restart-workbench.ps1`（WMI 逃逸启动，纯 ASCII，用法同 `_restart-workshop.ps1`）。
+- **判据（怎么一眼认出它）**：错误文本里出现**成串的 `?`**、且长度与原本的中文串**对得上**（4 字中文 → 4 个 `?`）
+  ⇒ 先怀疑**上游把字符串按 ASCII 编码了**，而不是"文件/目录不存在"。
+  自检：拿同一段中文 `JSON.stringify` 后 `Buffer.from(s,'ascii').toString()`，看是不是变成 `?`。
+- **复用点**：任何"Node 里用 fetch 发含非 ASCII 的 JSON"的自研 RPC 客户端；
+  ⚠️ 本项目还有**同类风险面**：`serve-workbench.mjs` 里所有 `fetch` 调用点都要检查一遍 `content-type`。
+  📌 **一般规律：跨进程传结构化数据时，"字符集"是必须显式写出来的契约** ——
+  默认值在不同运行时/不同 HTTP 栈上并不一致，而它错了**不报编码错、只报下游的业务错**
+  （同族：第 60 条 BOM、第 101 条 `Set-Content -Encoding UTF8`、第 40 条 `URL.pathname` 百分号编码）。
+
+## 115. 🔴 **跨进程传路径必须用绝对路径 —— 而"驱动能看见"不等于"服务端能看见"（第 114 条的同族，2026-09-13 gen20 实测）**
+- **现象**：EP02 的 19 镜 H3 批次，**19 条全部 0 秒 FAIL**：
+  ```
+  FAIL ep02-p003-interface  0s  error=图片文件不存在：frames/ep02/ep02-p003-interface-first.png
+  ```
+  而那些文件**明明就在磁盘上**（`_vid-batch.mjs` 自己的预检 `fs.existsSync()` **全过**、还打印了
+  "预检：19 条有提示项（硬规则级已阻断，其余不阻断）"而**没有任何阻断项**）。
+- 🔴 **根因（一行）**：批次 JSON 里的 `firstImage` / `lastImage` 是**相对路径**
+  （`frames/ep02/xxx-first.png`），而**工坊 `stv-server.mjs`（8899）不是以项目目录为 cwd 跑的**
+  ⇒ 它 `path.resolve()` 出来指向别处 ⇒ 报"文件不存在"。
+  **驱动侧**（`_vid-batch.mjs`，由我在项目目录里启动）继承 shell 的 cwd ⇒ 相对路径在**它**那里成立。
+- 🔴 **为什么这条比第 114 条更阴**：114 条至少还给了个 `?????` 这种"看着就不对"的线索；
+  这一条**两侧的判据都各自自洽** —— 驱动说"文件在"、服务端说"文件不在"，**没有一方报错说"我解析成了哪个绝对路径"**。
+  判据只能靠**跨进程边界**这个概念本身：
+  **判据：凡是"我这边 `existsSync` 过了"就以为对面也过得去的地方，都错。**
+- **正解**：**批次 JSON 里的路径一律写绝对路径**。真值来源＝本项目**所有跑成功的批次**
+  （`_batch-video-ep01-v3.json` / `-v7-A.json` / `-p004-v4.json`）的 `firstImage` 都是
+  `D:\dsh\n2v-projects\…\frames\ep01\EP01-P003-first.png` 这种形态。
+  本项目已沉淀 `_fix-ep02-video-paths.mjs`（干跑默认；`--apply` 才写；**写完回读校验**
+  "解析得开 + 每条都是绝对路径 + 文件都在 + 无 BOM"四条）。
+- **附带教训（同一次踩出来的）**：`_retarget-ep02-h3.mjs`（上一代写的重定向脚本）**生成的就是相对路径**
+  ⇒ **"重定向脚本"和"批次消费端"之间隔着一条进程边界，而写脚本时没人想到这一点**。
+  📌 一般规律：**"写批次的人"与"跑批次的人"不是同一个进程时，路径是必须显式绝对化的接口**。
+- **复用点**：所有"脚本 A 产出批次 JSON → 服务 B 消费它"的链路（出图批次 / 出视频批次 / LLLite / 拼装）。
+- 🔧 升级形态：属 §3 表里的 **② 驱动预检** —— 判据属于"这次任务的参数（批次 JSON / 路径）"，
+  理想落点是让 `_vid-batch.mjs` 的预检**把相对路径直接判为阻断项**（`HARD_BLOCK`），
+  而不是只在驱动侧 `existsSync` 一下就算过。⚠️ **本条尚未焊进驱动**（本代先把批次改对了），
+  **别当成已经机检住了**。
+
+## 132. 🔴 **中文路径 ＋ Windows 脚本 ＋ 断点续传：一轮里连踩的四个坑（PS 5.1 / curl 各有各的脾气）**
+（2026-09-13 gen23 实测连踩三次，其中两条是"**报错位置指不到真凶**"型）
+
+- **① `.ps1` 里绝不能内联 CJK 路径（连中文注释也不行）**：PS 5.1 把**无 BOM 的 UTF-8 当 GBK 读**
+  ⇒ 报 `string missing terminator`，而**报错行号指向的位置根本不是真凶**（本代连踩三次，每次都先怀疑别处）。
+  **正解**：脚本里一律用 `$PSScriptRoot` 拼路径；要写中文注释就存成**带 BOM 的 UTF-8**。
+- **② `-Command` 传 CJK 路径会被 mangled** ⇒ `Start-Process` 一律 `-File` ＋ **独立 ASCII runner**
+  （本项目 `_t23-run-chain.ps1` / `_t23-run-watch.ps1` 就是**纯 ASCII ＋ `$PSScriptRoot`**）。
+- **③ `Stop-Process` 按 `CommandLine -like` 扫进程会杀掉自己**（本代实测 exit `4294967295`，清理没跑完）：
+  `-notmatch '\-Command'` **不够**（harness 有时用 `-File`）。
+  🔴 **2026-09-13 gen24 当天第二次复现（实证升级，别再当"理论风险"）**：
+  我**明明刚写完这条经验**，还是踩了 —— 因为我在同一条命令里用了**两个**过滤器：
+  node 那半边**按入口脚本锚定**（`[A-Za-z]:\\[^"]*_t23-night-watch\.mjs`，安全），
+  但 powershell 那半边**用了裸 `-match '_t23-run-watch\.ps1'`** ⇒
+  **我自己的命令行里就含这个字符串**（它是我正在执行的脚本正文）⇒ 把自己停掉，退出码 `4294967295`，
+  要启动的新守夜人**根本没起来**（命令在 `Start-Process` 之前就死了）。
+  ⇒ **教训比原条目更狠：一条命令里只要有一个过滤器没锚定，整条命令就不可信** ——
+  "我用了安全写法"不等于"这条命令安全"。**正解＝整条命令统一用入口脚本锚定，或干脆不扫进程**（本次修复：直接 `Start-Process`）。
+  ⚠️ 附带一条现场判据：**自杀后宿主不会给你任何提示**，只有一个 `4294967295`；且**后续语句全不执行**
+  ⇒ 看到这个码，第一件事是**确认"该起的起来了没有"**，而不是以为"清理成功"。
+  **正解＝运行时拼接关键字**（`$pat = '_t23-run-' + 'ab3'`），让自己命令行里**不出现完整串**；
+  或**只认"入口脚本"**（同源：gen24 把 `_chk-gpu-owner.mjs` 改成"只取命令行里第一个 `.mjs`"后，
+  它自己与 harness runner 都不再被误认成 GPU 驱动 —— 经验 133）。
+- **④ `curl` 的 `-C -` 与 `-r` 互斥**（本版 curl 直接 `exit 2`）⇒ **分段下载的续传要在脚本里自己做**：
+  下缺失的尾段到 `.tmp` 再追加（本项目 `_t23-dl-ref2va-par.ps1` 的做法）。
+  ⚠️ **配套（比 curl 本身更值钱）**：**`curl --retry` 治不了"进程活着但已卡死"** ——
+  实测上一代的下载**进程存活、30 秒 0 字节**，`--retry` 永不触发（它只在连接**报错**时重试，**不监控吞吐**）。
+  **判据＝看字节数有没有涨，别看进程在不在。** 换**分段 12 连接**后 **0.24MB/s → 10MB/s**。
+- **判据（两条口诀）**：`.ps1` 报错但与内容对不上 ⇒ **先怀疑编码/CJK**；
+  进程"还在跑"⇒ **先量吞吐**，别看存活。
+- **复用点**：Windows ＋ 中文项目路径 ＋ 大文件下载，这三件事凑一起时的高频坑。
+  📌 同族：硬规则 39（Windows 脚本三坑）、规则 60（`Set-Content -Encoding UTF8` 会写 BOM ⇒ 读端 `utf-8-sig`）。
