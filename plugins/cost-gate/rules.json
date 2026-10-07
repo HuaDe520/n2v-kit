@@ -453,6 +453,11 @@
      "f": "exp/by-scene/n2v-experience-system.md",
      "s": "noTrigger",
      "why": "经验体系元规则：由 `_exp-for.mjs` 按动作取用；仓库完整性由 `_chk-exp-rules.mjs` 与 `--scan` 接住"
+    },
+    {
+     "f": "exp/by-scene/n2v-form-baseline.md",
+     "s": "noTrigger",
+     "why": "形态/节奏基准与对标方法：由 _exp-for.mjs 按动作取用（不拦工具调用）；判据 ②「单条字幕 ≤2.5s」可机检，待第二次复发时升级成拼装前断言"
     }
    ]
   }

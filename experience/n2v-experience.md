@@ -34,6 +34,7 @@
 | 建或重建工作台 / 改确认面板 / "点了不通过意见就没了" | `by-scene/n2v-workbench-panel.md` | `node _exp-for.mjs n2v-workbench-panel` |
 | 换代会话 / 写交接单 / 改账本 / 动状态文字 / 验收"会改账"的接口 | `by-scene/n2v-handoff-ledger.md` | `node _exp-for.mjs n2v-handoff-ledger` |
 | 压缩或重构经验仓库 / 新增必读手册 / 怀疑"规范写了没人读" | `by-scene/n2v-experience-system.md` | `node _exp-for.mjs n2v-experience-system` |
+| 定集长/镜头时长/**字幕粒度**/解说密度 / 拿一部现成成片**对标** / 怀疑"我们为什么不如别人" | `by-scene/n2v-form-baseline.md` | `node _exp-for.mjs n2v-form-baseline` |
 
 ## 三、**必读层自己也要守的两条**（其余全在分册）
 - 🔴 **原文是唯一权威**：凡"该是谁/在哪/说什么"的争议，先回 `bookshelf/raw/` 逐字核 —— 分集稿、资产标注、批次提示词**都会错**，原文不会。
