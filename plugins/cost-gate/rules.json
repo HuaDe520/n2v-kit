@@ -428,6 +428,31 @@
      "f": "exp/n2v-experience-full-20261007.md",
      "s": "noTrigger",
      "why": "gen30 分层前的逐字快照（只供 grep 与回溯，不要求通读、不触发任何门控）—— 与 stv-experience-full-20260911.md 同类"
+    },
+    {
+     "f": "exp/by-scene/n2v-reading-intake.md",
+     "s": "noTrigger",
+     "why": "读书/导入/连载：由 `_exp-for.mjs n2v-reading-intake` 按动作取用；不拦工具调用（拦了会打断正常的抓取/导入流程）"
+    },
+    {
+     "f": "exp/by-scene/n2v-platform-publish.md",
+     "s": "noTrigger",
+     "why": "平台/授权/行业：由 `_exp-for.mjs` 按动作取用；平台数字须每次 web_search 复核，机器判据不稳定，故意不做门控"
+    },
+    {
+     "f": "exp/by-scene/n2v-workbench-panel.md",
+     "s": "noTrigger",
+     "why": "工作台/确认面板：由 `_exp-for.mjs` 按动作取用；产物侧一致性由 `_chk-status-fresh.mjs` 接住"
+    },
+    {
+     "f": "exp/by-scene/n2v-handoff-ledger.md",
+     "s": "noTrigger",
+     "why": "交接/账本/看门狗：由 `_exp-for.mjs` 按动作取用；状态文字与工具漂移由 `_chk-status-fresh.mjs`/`_chk-sync.mjs` 接住"
+    },
+    {
+     "f": "exp/by-scene/n2v-experience-system.md",
+     "s": "noTrigger",
+     "why": "经验体系元规则：由 `_exp-for.mjs` 按动作取用；仓库完整性由 `_chk-exp-rules.mjs` 与 `--scan` 接住"
     }
    ]
   }
