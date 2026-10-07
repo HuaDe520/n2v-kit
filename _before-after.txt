@@ -1,0 +1,46 @@
+BEFORE (node-counted):
+  skills/novel-to-video: files=26 bytes=796069 KB=777.4
+  skills/script-to-video: files=16 bytes=233359 KB=227.9
+  experience: files=36 bytes=1253608 KB=1224.2
+  skills/+experience TOTAL: files=78 bytes=2283036 KB=2229.5
+
+DELETION LEDGER:
+  DELETE skills/novel-to-video/SKILL.md.bak-20260913
+     abs        : D:\dsh\n2v-kit\skills\novel-to-video\SKILL.md.bak-20260913
+     size       : 90408 bytes (88.3 KB)
+     sha256     : f031303708e1dcd6172fbbac61f47a629f6e9f47708f1d6a8752527a936b8627
+     archive    : skills/novel-to-video/archive/SKILL-full-2026-09-12.md
+     archive sha: f031303708e1dcd6172fbbac61f47a629f6e9f47708f1d6a8752527a936b8627  => identical (archive.includes(bak) === true)
+     result     : REMOVED, verified absent
+
+  DELETE skills/script-to-video/SKILL.md.bak-20260913
+     abs        : D:\dsh\n2v-kit\skills\script-to-video\SKILL.md.bak-20260913
+     size       : 69933 bytes (68.3 KB)
+     sha256     : c3dd823c5239fc31c7bc6477b63f458138d1258e8ad2703ee303955f8b51d162
+     archive    : skills/script-to-video/archive/SKILL-full-2026-09-12.md
+     archive sha: c3dd823c5239fc31c7bc6477b63f458138d1258e8ad2703ee303955f8b51d162  => identical (archive.includes(bak) === true)
+     result     : REMOVED, verified absent
+
+  DELETE experience/MAINTENANCE.md.bak-gen25
+     abs        : D:\dsh\n2v-kit\experience\MAINTENANCE.md.bak-gen25
+     size       : 35065 bytes (34.2 KB)
+     sha256     : b17e41776fb4bd2a9df66d0b90ecc8cb9bbb2f8df4f9308823fbe5535d23fe14
+     archive    : experience/MAINTENANCE.md
+     archive sha: b17e41776fb4bd2a9df66d0b90ecc8cb9bbb2f8df4f9308823fbe5535d23fe14  => identical (archive.includes(bak) === true)
+     note       : rule 3: live file contains it as a verbatim line-identical prefix
+     result     : REMOVED, verified absent
+
+AFTER (node-counted):
+  skills/novel-to-video: files=25 bytes=705661 KB=689.1
+  skills/script-to-video: files=15 bytes=163426 KB=159.6
+  experience: files=35 bytes=1218543 KB=1190.0
+  skills/+experience TOTAL: files=75 bytes=2087630 KB=2038.7
+
+RECONCILIATION:
+  deleted files            : 3
+  bytes reclaimed (measured): 195406  (190.8 KB)
+  bytes reclaimed (declared): 195406  (190.8 KB)
+  MATCH: true
+  files removed            : 3
+
+Recovery (do not run here; main agent owns git): git show 685f7f2:<path>

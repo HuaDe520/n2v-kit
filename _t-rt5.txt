@@ -1,0 +1,23 @@
+
+=== BEFORE stop  (2026-10-07 15:39:35) ===
+NAME       PORT   PROC     LISTEN   VERDICT   PID / ENTRY
+------------------------------------------------------------------------------------------------
+watchdog   -      yes      -        RUNNING   2892,25808  D:\dsh\n2v-projects\高武万族我在模拟中飞升未来\_t99-night-watch.mjs
+------------------------------------------------------------------------------------------------
+PROC=process/entry-script seen   LISTEN=real TCP connect to 127.0.0.1:port   UP=serving   HUNG=alive but not accepting   DOWN=not running
+watch-* processes are matched by ENTRY SCRIPT only (never by bare keyword), so this script can not kill itself.
+
+  stop watchdog : detached watchdogs (_watchdog.mjs / _tNN-*-watch*) -- no stop path of their own
+    would Stop-Process -Id 2892 -Force   [entry D:\dsh\n2v-projects\高武万族我在模拟中飞升未来\_t99-night-watch.mjs]
+    would Stop-Process -Id 25808 -Force   [entry D:\dsh\n2v-projects\高武万族我在模拟中飞升未来\_t99-night-watch.mjs]
+    OK  stopped pid=2892
+    OK  stopped pid=25808
+
+=== AFTER stop  (2026-10-07 15:39:38) ===
+NAME       PORT   PROC     LISTEN   VERDICT   PID / ENTRY
+------------------------------------------------------------------------------------------------
+watchdog   -      no       -        clean     -
+------------------------------------------------------------------------------------------------
+PROC=process/entry-script seen   LISTEN=real TCP connect to 127.0.0.1:port   UP=serving   HUNG=alive but not accepting   DOWN=not running
+watch-* processes are matched by ENTRY SCRIPT only (never by bare keyword), so this script can not kill itself.
+

@@ -1,0 +1,39 @@
+ANCHOR skills/novel-to-video/SKILL.md.bak-20260913
+  bak  : 43611 chars, 786 split-parts, endsWithNL=true
+  arch : 43776 chars, 795 split-parts, endsWithNL=true
+  payload identical to bak (payload===B): true
+  payload length=43611  bak length=43611
+  archive header lines 1-9 (9 lines, 165 chars) then payload on lines 10-795
+  line-by-line compare over payload span:
+    mismatches: NONE — every line identical
+  header lines:
+    a1: 
+    a2: 
+    a3: ---
+    a4: 
+    a5: ## 【归档】SKILL.md 原文快照 2026-09-12（786 行 / 88.3KB）
+    a6: 
+    a7: > 由 `_skill-archive.mjs` 在「按动作拆册」改造前**逐字追加**：主文件只留核心，全文留在这里可回溯。
+    a8: > ⚠️ 技能目录不在 git 里，**本归档不要删**（删 = 永久丢失手册原文）。
+    a9: 
+  => EVIDENCE: 正文逐字包含于 archive 第 10-795 行（43611 字符连续命中）
+
+ANCHOR skills/script-to-video/SKILL.md.bak-20260913
+  bak  : 36039 chars, 809 split-parts, endsWithNL=true
+  arch : 36204 chars, 818 split-parts, endsWithNL=true
+  payload identical to bak (payload===B): true
+  payload length=36039  bak length=36039
+  archive header lines 1-9 (9 lines, 165 chars) then payload on lines 10-818
+  line-by-line compare over payload span:
+    mismatches: NONE — every line identical
+  header lines:
+    a1: 
+    a2: 
+    a3: ---
+    a4: 
+    a5: ## 【归档】SKILL.md 原文快照 2026-09-12（809 行 / 68.3KB）
+    a6: 
+    a7: > 由 `_skill-archive.mjs` 在「按动作拆册」改造前**逐字追加**：主文件只留核心，全文留在这里可回溯。
+    a8: > ⚠️ 技能目录不在 git 里，**本归档不要删**（删 = 永久丢失手册原文）。
+    a9: 
+  => EVIDENCE: 正文逐字包含于 archive 第 10-818 行（36039 字符连续命中）

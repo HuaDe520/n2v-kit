@@ -81,15 +81,27 @@ $WatchEntryPatterns = @(
 $WatchEntryRe = ($WatchEntryPatterns -join '|')
 
 # Returns the entry script token of a command line, or $null.
-# Only tokens that look like a script path count; the FIRST such token wins.
-function Get-EntryToken {
+#
+# Two defects were found here by the reverse test (2026-10-07, fake watchdog _t99):
+#  a) "first script-looking token" is WRONG. The real node process command line is
+#       "C:\nvm4w\nodejs\node.exe"  "D:\...\_t99-night-watch.mjs"
+#     and a cmd.exe wrapper (cmd /c ""node.exe" "script" >> log) can also appear first, so the
+#     first token is node.exe / cmd.exe, never the entry script.
+#  b) a token split on whitespace keeps embedded quotes (node.exe" / script.mjs"); Trim('"')
+#     only strips the ends, so the trailing quote broke the '.mjs$' anchor.
+# Fix for both: strip every quote character, then scan ALL tokens and pick the ones that look
+# like THIS kit's entry scripts, i.e. an underscore-prefixed script file (_watchdog.mjs,
+# _t99-night-watch.mjs, _t27-watch-p014.ps1). Service scripts (serve-workbench.mjs,
+# stv-server.mjs) carry no leading underscore, so they are never candidates here.
+function Get-EntryTokens {
     param([string]$CommandLine)
-    if (-not $CommandLine) { return $null }
+    $out = @()
+    if (-not $CommandLine) { return $out }
     foreach ($tok in ($CommandLine -split '\s+')) {
-        $t = $tok.Trim('"').Trim("'")
-        if ($t -match '\.(mjs|ps1|js|cmd|exe)$') { return $t }
+        $t = $tok.Replace('"', '').Replace("'", '')
+        if ($t -match '(^|[\\/])_[^\\/]+\.(mjs|ps1|js|cmd)$') { $out += $t }
     }
-    return $null
+    return $out
 }
 
 function Get-ProcsByEntryRe {
@@ -97,10 +109,11 @@ function Get-ProcsByEntryRe {
     $out = @()
     foreach ($p in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
         if ($p.ProcessId -eq $PID) { continue }                 # DESIGN RULE 3
-        $entry = Get-EntryToken $p.CommandLine
-        if (-not $entry) { continue }
-        if ($entry -match $Pattern) {
-            $out += [pscustomobject]@{ pid = $p.ProcessId; entry = $entry; cmd = $p.CommandLine }
+        foreach ($entry in (Get-EntryTokens $p.CommandLine)) {
+            if ($entry -match $Pattern) {
+                $out += [pscustomobject]@{ pid = $p.ProcessId; entry = $entry; cmd = $p.CommandLine }
+                break
+            }
         }
     }
     return $out
@@ -215,6 +228,17 @@ function Format-Pid {
     return [string]$v
 }
 
+# Show only the leaf file name of an entry script. Two reasons: the table stays narrow, and
+# PS 5.1 renders CJK paths read back from Win32_Process as mojibake in a GBK console
+# (experience #104 (3): the console code page is GBK, so non-ASCII output is unreliable).
+function Format-Entry {
+    param([string]$p)
+    if (-not $p) { return '-' }
+    $i = $p.LastIndexOf('\')
+    if ($i -ge 0 -and $i -lt ($p.Length - 1)) { return $p.Substring($i + 1) }
+    return $p
+}
+
 # ---------------------------------------------------------------------------
 # status: one table, real liveness
 # ---------------------------------------------------------------------------
@@ -236,7 +260,7 @@ function Show-Status {
         if ($svc.kind -eq 'guard') {
             $verdict = if ($st.entryCount -eq 0) { 'clean' } else { 'RUNNING' }
             $state = if ($st.entryCount -eq 0) { 'no' } else { 'yes' }
-            $detail = if ($st.entryCount -eq 0) { '-' } else { (($st.procs | ForEach-Object { [string]$_.pid }) -join ',') + '  ' + $st.procs[0].entry }
+            $detail = if ($st.entryCount -eq 0) { '-' } else { (($st.procs | ForEach-Object { [string]$_.pid }) -join ',') + '  ' + (($st.procs | ForEach-Object { Format-Entry $_.entry } | Select-Object -Unique) -join ' + ') }
             Write-Host ('{0,-10} {1,-6} {2,-8} {3,-8} {4,-9} {5}' -f $svc.name, '-', $state, '-', $verdict, $detail) -ForegroundColor $(if ($st.entryCount -eq 0) { 'Green' } else { 'Yellow' })
         } else {
             $procTxt = if ($st.entryCount -gt 0) { 'yes' } else { 'no' }
@@ -310,7 +334,7 @@ function Stop-OneService {
     if ($svc.name -eq 'comfy') { $procs = @(Get-ComfyProcs) } else { $procs = @(Get-ProcsByEntryRe -Pattern $svc.entryRe) }
     foreach ($p in $procs) {
         if ($null -eq ($victims | Where-Object { $_.pid -eq $p.pid })) {
-            $victims += [pscustomobject]@{ pid = $p.pid; why = ('entry ' + $p.entry) }
+            $victims += [pscustomobject]@{ pid = $p.pid; why = ('entry ' + (Format-Entry $p.entry)) }
         }
     }
 
