@@ -1,0 +1,142 @@
+# kit/chain —— 可复用的机器（不含实例数据）
+# 判据：按类别白名单匹配，且排除代际一次性 _tNN-*
+
+## gates
+     6.3 KB  _chk-ask-gate.mjs
+    11.3 KB  _chk-assets-manifest.mjs
+    20.5 KB  _chk-attribution.mjs
+     1.8 KB  _chk-audio.py
+     6.0 KB  _chk-costgate-mount.mjs
+    10.7 KB  _chk-exp-rules.mjs
+    14.3 KB  _chk-gate-rules.mjs
+    13.7 KB  _chk-gpu-owner.mjs
+    11.1 KB  _chk-n2v-spec.mjs
+     2.7 KB  _chk-patch-yaml.mjs
+     5.9 KB  _chk-skill-driver-wire.mjs
+     6.7 KB  _chk-skill-split.mjs
+     6.2 KB  _chk-skills-read.mjs
+    19.0 KB  _chk-status-fresh.mjs
+     1.7 KB  _chk-subs.py
+     8.9 KB  _chk-subtiming.py
+     5.3 KB  _chk-sync.py
+     2.1 KB  _chk-sync2.py
+     2.1 KB  _chk-voice.py
+    10.6 KB  _qa-batch-check.mjs
+    19.6 KB  _qa-cell-gate.py
+    11.2 KB  _qa-clips.mjs
+     2.5 KB  _qa-face-bbox.py
+     3.4 KB  _qa-frames.py
+     1.9 KB  _qa-identity.py
+     2.2 KB  _qa-person.py
+     2.6 KB  _t24-deliver-check.ps1
+     3.8 KB  _verify-batches.mjs
+     3.8 KB  _verify-chapter.mjs
+     3.6 KB  _verify-gen17-claims.mjs
+     3.3 KB  _verify-handoff.mjs
+    11.2 KB  _verify-t40.mjs
+     5.3 KB  _verify-titles.mjs
+     3.9 KB  _verify-wb-archive-path.mjs
+     3.6 KB  _verify-wb-archive.mjs
+
+## routers
+     4.7 KB  _exp-for.mjs
+     2.2 KB  _exp-gate-hint.mjs
+     3.3 KB  _skill-archive.mjs
+    10.7 KB  _skill-core.mjs
+    10.8 KB  _skill-gate-hint.mjs
+     9.6 KB  _skill-split.mjs
+
+## drivers
+    16.5 KB  _lllite-inpaint.mjs
+     2.1 KB  _make-lastframes.py
+    12.4 KB  _mk-batch-ep01-v7.mjs
+     6.2 KB  _mk-hud-alpha.py
+     2.2 KB  _mk-hud-preview.py
+     3.7 KB  _mk-hud.py
+     9.4 KB  _mk-voice.py
+     5.5 KB  _mk-win.py
+     9.7 KB  _music-probe.py
+    10.1 KB  _stv-img-batch.mjs
+     0.8 KB  _stv-img.mjs
+     2.5 KB  _stv-vid.mjs
+     6.8 KB  _sub-style.py
+     4.1 KB  _unify-voice.py
+    10.1 KB  _vid-batch.mjs
+     1.5 KB  _whisper-check.py
+
+## runtime
+     3.4 KB  _restart-workbench.ps1
+     2.8 KB  _restart-workshop.ps1
+     3.8 KB  _stop-watchers.ps1
+     0.0 KB  _watchdog.mjs
+
+## workbench
+    13.0 KB  _workbench/build-workbench.mjs
+     1.1 KB  _workbench/verify-workbench.mjs
+    52.2 KB  _workbench/workbench.template.html
+
+## 未收（实例数据，归 project 仓）
+#  project.json / _batch-*.json / 00-*.md / episodes/ / bookshelf/ / assets/ / frames/ / videos/
+
+## 未收（代际一次性脚本 322 个，留在项目里）
+#  _t21-anchor-cues.mjs
+#  _t21-deliver-ep02.mjs
+#  _t21-dump-shots.mjs
+#  _t21-order-cmp.py
+#  _t21-render-watch.mjs
+#  _t22-ab-ids.json
+#  _t22-ab2-ids.json
+#  _t22-ab2-report.log
+#  _t22-ab2-report.mjs
+#  _t22-anchor.log
+#  _t22-anchor2.log
+#  _t22-audio-windows.py
+#  _t22-batch-diff.mjs
+#  _t22-batch-diff2.mjs
+#  _t22-batch-peek.mjs
+#  _t22-check-dup.mjs
+#  _t22-cue-audit.mjs
+#  _t22-deliver.log
+#  _t22-deliver2.log
+#  _t22-deliver3.log
+#  _t22-dl-ref2va.ps1
+#  _t22-dupcheck.txt
+#  _t22-find-stale.mjs
+#  _t22-fix-graph-keys.mjs
+#  _t22-fix-sync-text.mjs
+#  _t22-h3-refaudio-ab.mjs
+#  _t22-h3-refaudio-ab2.mjs
+#  _t22-h3-refaudio-test.mjs
+#  _t22-mk-narr.py
+#  _t22-mk-one-batch.mjs
+#  _t22-panel-find.mjs
+#  _t22-panel-peek.mjs
+#  _t22-pitch.py
+#  _t22-pj-peek.mjs
+#  _t22-r2v-order.mjs
+#  _t22-r2v-refaudio-ab.mjs
+#  _t22-read-h3err.mjs
+#  _t22-read-r2v-note.mjs
+#  _t22-read-r2v-template.mjs
+#  _t22-refaudio-pid.txt
+#  _t22-shots-order.mjs
+#  _t22-silent-audit.mjs
+#  _t22-swap-handoff.mjs
+#  _t22-voice-audit.mjs
+#  _t22-voice-plan.mjs
+#  _t22-watch.log
+#  _t22-whisper-boost.py
+#  _t22-whisper-coerce.py
+#  _t22-whisper-diag.py
+#  _t22-whisper-novad.py
+#  _t22-whisper-window.py
+#  _t23-after-dl.log
+#  _t23-after-dl.ps1
+#  _t23-archive-products.mjs
+#  _t23-bgm-scan.txt
+#  _t23-chain-dry.txt
+#  _t23-chain-render-result.json
+#  _t23-chain-render.log
+#  _t23-chain-render.mjs
+#  _t23-chain-stdout.log
+#  …还有 262 个
