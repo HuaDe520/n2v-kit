@@ -38,6 +38,12 @@
 - **§3 升级（第二次出现 ⇒ 写成门禁，已落地）**：这三条**已机检** —— 静态门控插件
   `%DSH_HOME%\profiles\node_modules\@dsh-local\cost-gate` 的 **pitfall 门**会在你写出这三种命令时**拦一次并直接给修法**
   （规则数据 `rules.json`，每条带 `verified` 实证；数据完整性由 `_chk-gate-rules.mjs` 兜）。
+  ⚠️ **2026-10-07 gen31 订正**：上面这句**只对了一半**。`_chk-gate-rules.mjs` 兜的是**分册映射**（branches）那部分；
+  `pitfalls` / `pitfallsParked` 的**数据完整性此前没有任何门禁** —— 实测：把下沉条目删掉一个必需字段、或把 `allMatch`
+  写成字符串（插件会静默不匹配），18 道门**照样全绿**。
+  现补 `_chk-pitfall-data.mjs`（判据 A~E：在用条数区间／字段与匹配键／类型／在用与下沉不重不漏／warnOnly 白名单）
+  ＋ 它的坏样本反测 `_t31-pitfall-gate-countertest.mjs`（16 个样本），两道都已进 `_run-gates.ps1`。
+  📌 **本条自己就是那个盲区的第三个样本**：两道既有门禁都只看"在用的那 3 条"，**被砍下去的 9 条从此无人管**。
 - **复用点**：所有"以为自己在某个 shell / Python 版本上"的判断。**先量版本，再写判据** —— 版本假设错了，后面全是白工。
 
 ## 114. 🔴 **`fetch` 发 JSON 不带 `charset=utf-8` ⇒ 请求体按 ASCII 编码 ⇒ 中文路径整段变 `?`**（2026-09-13 gen19 实测，本项目"自动交接 502"的真因）

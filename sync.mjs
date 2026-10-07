@@ -38,6 +38,8 @@ const KIT = process.env.N2V_KIT_DIR || path.dirname(fileURLToPath(import.meta.ur
 const GO = process.argv.includes('--go');
 const JSON_OUT = process.argv.includes('--json');
 const FORCE = process.argv.includes('--force');
+// 显式允许"覆盖真相侧"（默认拒）。gen31 事故后新增：`--force` 不管方向，只管"目标较新"。
+const ALLOW_TRUTH_OVERWRITE = process.argv.includes('--allow-truth-overwrite');
 const oi = process.argv.indexOf('--only');
 const ONLY = oi >= 0 ? process.argv[oi + 1] : null;
 const di = process.argv.indexOf('--dir');
@@ -53,6 +55,18 @@ if (GO && !DIR) {
   process.exit(2);
 }
 
+// 🔴🔴 2026-10-07 gen31 事故与修法：**`--dir` 的名字是按"仓"命名的，而每个目标链的"真相侧"不在同一头**。
+//   事故：在**工作副本**写好一条经验后跑 `--go --dir proj2kit --only experience --force`，
+//   它报「✅ 同步 2｜跳过 0｜校验失败 0」，而**实测是把仓里那份旧镜像覆盖回工作副本** ⇒ 刚写的内容没了。
+//   根因：旧代码把方向实现成 `from = DIR==='kit2proj' ? src : dst`，
+//   而 `experience` 那一对的 `src` **恰恰是工作副本**（见下方 targets 的注释"经验仓库的方向是反的"）
+//   ⇒ `proj2kit` 在这条链上解析出的两个路径**与名字语义相反**；`--force` 又跳过了唯一那道 mtime 保护。
+//   修法（三层，判据都可机检）：
+//     ① **每个 target 显式声明两个角色**（`kitSide` / `projSide`），方向按角色解析，**不再按位置猜**；
+//     ② **本文件不许在它自己的"真相侧"上写任何东西** —— 写进真相侧的一律拒绝 + 报错退出
+//        （经验仓库的真相侧＝工作副本，是 agent 正在编辑的地方：拿仓里的旧镜像覆盖它＝丢数据）；
+//     ③ **拷贝前后各量一次源与目标的 SHA，并打印**；源必须"拷贝前后不变"，目标必须"拷贝后等于源"
+//        （"打印 ✅ 已同步"**不能**替代这两条量测 —— 这正是本次事故的直接教训）。
 const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 // 只在仓里、不下发到项目的（附理由）：
 //   MANIFEST.txt  = chain 自己的清单/索引（项目不需要）
@@ -79,6 +93,13 @@ function walkFiles(dir, rel = '') {
   return out;
 }
 
+// 🔴 gen31 修（第二个真缺陷，反测抓出来的）：**相对路径必须相对同一个根来拼**。
+//   旧写法 `path.join(t.src, x.rel)` 里 `x.rel` 是**顶层根**的相对路径（`experience/X.md`），
+//   而 skills 那些 target 的 `src` 已经是**子目录**（`…/skills/novel-to-video`）⇒
+//   拼出来是 `…/skills/novel-to-video/skills/novel-to-video/SKILL.md` **一个不存在的嵌套路径**，
+//   `copyFileSync` 就在那写了个新文件、真目标**一个字节没动**，而工具照样报 ✅。
+//   ⇒ 现在每个 target 只声明**两个根**，两个路径都由各自的根 + 同一个 rel 拼出来。
+function side(t, which, rel) { return rel ? path.join(t[which], rel) : t[which] }
 function compare(srcRoot, dstRoot, label, skip) {
   const rows = [];
   if (!fs.existsSync(srcRoot)) return { label, srcRoot, dstRoot, err: '源目录不存在', rows };
@@ -100,10 +121,14 @@ function compare(srcRoot, dstRoot, label, skip) {
 const targets = [];
 if (!ONLY || ONLY === 'skills') {
   for (const sk of fs.readdirSync(path.join(KIT, 'skills'), { withFileTypes: true })) {
-    if (sk.isDirectory()) targets.push({ src: path.join(KIT, 'skills', sk.name), dst: path.join(SKILLS_DST, sk.name), label: 'skills/' + sk.name });
+    if (sk.isDirectory()) {
+      targets.push({ kitRoot: path.join(KIT, 'skills', sk.name), projRoot: path.join(SKILLS_DST, sk.name), truth: 'kit', label: 'skills/' + sk.name })
+    }
   }
 }
-if (!ONLY || ONLY === 'chain') targets.push({ src: path.join(KIT, 'chain'), dst: PROJECT, label: 'chain~' + path.basename(PROJECT), skip: KIT_ONLY });
+if (!ONLY || ONLY === 'chain') {
+  targets.push({ kitRoot: path.join(KIT, 'chain'), projRoot: PROJECT, truth: 'kit', label: 'chain~' + path.basename(PROJECT), skip: KIT_ONLY })
+}
 if (!ONLY || ONLY === 'plugins') {
   // 🔴 第四对同源（2026-10-07 gen30 补）：`kit/plugins/*` ↔ ① profile 里的**活插件目录**
   //    ② bundle 内的拷贝。实测发现 kit 那份 `rules.json` **落后活的那份 9 KB**
@@ -116,27 +141,36 @@ if (!ONLY || ONLY === 'plugins') {
     'profiles', 'web', 'node_modules', '@dsh-local', 'n2v-kit', 'plugins');
   for (const pl of fs.readdirSync(path.join(KIT, 'plugins'), { withFileTypes: true })) {
     if (!pl.isDirectory()) continue;
-    targets.push({ src: path.join(KIT, 'plugins', pl.name), dst: path.join(LEGACY, pl.name), label: 'plugins~活目录/' + pl.name, skip: RUNTIME_SKIP });
-    targets.push({ src: path.join(KIT, 'plugins', pl.name), dst: path.join(BUNDLE, pl.name), label: 'plugins~bundle/' + pl.name, skip: RUNTIME_SKIP });
+    const k = path.join(KIT, 'plugins', pl.name)
+    targets.push({ kitRoot: k, projRoot: path.join(LEGACY, pl.name), truth: 'kit', label: 'plugins~活目录/' + pl.name, skip: RUNTIME_SKIP })
+    targets.push({ kitRoot: k, projRoot: path.join(BUNDLE, pl.name), truth: 'kit', label: 'plugins~bundle/' + pl.name, skip: RUNTIME_SKIP })
   }
 }
 if (!ONLY || ONLY === 'experience') {
   // 🔴 **经验仓库的方向是反的**：agent 按技能规范把经验写进 `output/experience/*.md`，
   //    仓里那份是**镜像**。第一版把仓当"源"，方向就反了 —— 那会让"同步"把 agent 刚写的经验
   //    用旧镜像覆盖掉（同 §8.2 那类"看起来成功其实变坏"）。
-  //    ⇒ 这里显式交换：src＝**工作副本**（output），dst＝**仓里的镜像**。
+  //    ⇒ 这里显式交换：**真相侧＝工作副本（output）**，kit 那份是镜像。
+  //    🔴 2026-10-07 gen31：**正因为这条链的真相侧在"活"那一头**，它成了上面那起事故的现场
+  //    （`proj2kit` 被按位置解析成了 dst→src）。现在按**角色**解析 ⇒ `proj2kit` ＝ output → kit，符合直觉。
   //   ⚠️ 但 **`.bak-*` 不镜像**：经验仓库的 `.bak` 是**压缩前的孤本快照**
   //      （SYSTEM-REVIEW §2.0 更正：那批里 20/21 必须留，11 个是"孤本"）。
   //      它们只属于**工作副本**，而仓里那份由 `.gitignore` 的默认拒绝挡住、本来也不会进库
   //      ⇒ 拿它们报"漂移"就是噪声（第一版实测：13 条全是 `.bak`，全是假的）。
-  targets.push({ src: EXP_DST, dst: path.join(KIT, 'experience'), label: 'experience(工作副本→仓)', skip: /\.bak/ });
+  const p = EXP_DST
+  targets.push({ kitRoot: path.join(KIT, 'experience'), projRoot: p, truth: 'proj', label: 'experience(工作副本→仓)', skip: /\.bak/ })
 }
 
 const report = [];
 let drift = 0;
 console.log(`KIT=${KIT}\n模式=${GO ? 'GO（同步·方向 ' + DIR + '）' : 'CHECK（只报不改）'}`);
+// 🔴 方向按**角色**解析（gen31 事故修法）：proj2kit ＝ projSide → kitSide；kit2proj ＝ kitSide → projSide。
+//   **不再用 `DIR==='kit2proj' ? src : dst` 那种按位置猜的写法** —— experience 那一对的 src 是"活"侧，
+//   按位置猜就会在 `proj2kit` 时把仓里的旧镜像写回工作副本（实测发生过，丢了刚写的条目）。
+if (GO) console.log(`方向解析：${DIR} ⇒ ${DIR === 'proj2kit' ? '活侧 → 仓侧' : '仓侧 → 活侧'}（按每对的 kitRoot/projRoot 角色判定，**不按位置猜**）`);
 for (const t of targets) {
-  const r = compare(t.src, t.dst, t.label, t.skip);
+  // 对比：**永远以 kitRoot 为基准**走一遍，两个路径各由自己的根拼（见 side() 上面的注释）
+  const r = compare(t.kitRoot, t.projRoot, t.label, t.skip);
   if (r.err) { console.log(`\n❌ ${r.label}: ${r.err}`); drift++; continue }
   const same = r.rows.filter((x) => x.state === 'same').length;
   const bad = r.rows.filter((x) => x.state !== 'same');
@@ -153,18 +187,67 @@ for (const t of targets) {
 
   // ── 执行同步 ────────────────────────────────────────────────────────────
   let ok = 0, skipped = 0, failed = 0;
+  // 角色 → 具体路径（**一处推导，后面全用它**；不再各处重复写"哪边是真相"）
+  const truthPath = t.truth === 'proj' ? t.projRoot : t.kitRoot
+  const mirrorPath = t.truth === 'proj' ? t.kitRoot : t.projRoot
+  // 合法方向**由真相侧推导**（不逐个 target 手写，避免抄漏）：真相在仓 ⇒ 只能 kit2proj；真相在活侧 ⇒ 只能 proj2kit。
+  const allowedDir = t.allowedDir || (t.truth === 'kit' ? 'kit2proj' : 'proj2kit')
   for (const x of bad) {
-    const from = DIR === 'kit2proj' ? path.join(t.src, x.rel) : path.join(t.dst, x.rel);
-    const to = DIR === 'kit2proj' ? path.join(t.dst, x.rel) : path.join(t.src, x.rel);
+    const from = DIR === 'kit2proj' ? side(t, 'kitRoot', x.rel) : side(t, 'projRoot', x.rel);
+    const to = DIR === 'kit2proj' ? side(t, 'projRoot', x.rel) : side(t, 'kitRoot', x.rel);
     if (!fs.existsSync(from)) { console.log(`  ⏭ ${x.rel}：来源不存在，跳过`); skipped++; continue }
-    const toM = fs.existsSync(to) ? fs.statSync(to).mtimeMs : 0;
-    if (toM > fs.statSync(from).mtimeMs && !FORCE) {
-      console.log(`  ⛔ ${x.rel}：目标比源**新**（差 ${((toM - fs.statSync(from).mtimeMs) / 3600000).toFixed(1)} h）⇒ 拒绝覆盖（要覆盖加 --force）`);
-      skipped++; continue;
+    // 🔴 保护 ②：**方向不许跨越"真相侧"**。两重判据（反测逐条验过）：
+    //    ②-a **语义判据（主）**：每对声明唯一的合法方向 `allowedDir` ——
+    //        · `skills` / `chain` / `plugins`：真相侧在**仓** ⇒ 只许 `kit2proj`；
+    //        · `experience`：真相侧在**工作副本（agent 正在写的地方）** ⇒ 只许 `proj2kit`。
+    //        反向跑＝拿镜像覆盖真相侧＝**丢数据**（gen31 实测发生过）⇒ 默认一律拒。
+    //        ⚠️ 但"工作副本被我写坏了、要用镜像恢复"是**真需求** ⇒ 留一个**显式**开关 `--allow-truth-overwrite`：
+    //        默认拒（要人明确说要），带开关时允许并**打印它覆盖了真相侧**（便于事后查账）。
+    const dirOk = allowedDir === DIR
+    const truthOverwrite = !dirOk && ALLOW_TRUTH_OVERWRITE && DIR !== allowedDir
+    if (!dirOk && !truthOverwrite) {
+      console.log(`  ⛔ ${x.rel}：本对（${t.label}）的合法方向只有 **${allowedDir}**，本次是 ${DIR} ⇒ **拒绝**（与状态无关）。`)
+      console.log(`     真相侧＝${t.truth === 'proj' ? '工作副本（agent 正在写的地方）' : '仓'} —— 反向同步＝用它覆盖真相侧＝丢数据。`)
+      console.log(`     确实要反向收回（例如工作副本被写坏、要用镜像恢复），加 **--allow-truth-overwrite** 明说；`)
+      console.log(`     或人工拷贝并逐字节比对 SHA。**别用 --force 冒充**：它管的是"覆盖较新目标"，不管方向。`)
+      skipped++; continue
     }
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.copyFileSync(from, to);
-    if (sha(from) === sha(to)) ok++; else { console.log(`  ❌ ${x.rel}：写完回读校验不一致`); failed++ }
+    if (truthOverwrite) {
+      console.log(`  ⚠️ ${x.rel}：**正在覆盖真相侧**（truth=${t.truth}）—— 你显式给了 --allow-truth-overwrite。`)
+      console.log(`     事后请核对：真相侧（${truthPath}）确实该被这一侧的内容替换。`)
+    }
+    const toTruthRoot = path.resolve(to).startsWith(path.resolve(truthPath) + path.sep)
+    const toMirrorRoot = path.resolve(to).startsWith(path.resolve(mirrorPath) + path.sep)
+    if (toTruthRoot && !truthOverwrite) {
+      console.log(`  ⛔ ${x.rel}：目标落在**真相侧**的子路径里（truth=${t.truth}，${truthPath}）⇒ **拒绝**（配置写错了？）`)
+      skipped++; continue
+    }
+    const fromBefore = sha(from)
+    const toBefore = fs.existsSync(to) ? sha(to) : '(不存在)'
+    // 🔴 gen31 修（第三个真缺陷，同一批反测抓出来的）：**mtime 那道闸不能当主判据** ——
+    //    单测沙箱里两份文件在**同一毫秒**写好，`toM > fromM` 立刻为假/真随机，
+    //    于是 `kit2proj` 被"目标比源新(差 0.0 h)"挡下 —— 而这在真实机器上同样会发生
+    //    （本项目实测有 345.9 h 的时钟/时区偏差，见 `by-scene/encoding-paths.md` 第 114 条那类跨语言/跨机时间坑）。
+    //    ⇒ 主判据改成 **"这一侧是不是真相侧"**（上面已定，且往真相侧写一律拒）：
+    //      · 写**镜像侧**（技能的活部署 / 经验的仓镜像）＝ 不丢东西 ⇒ **不必看 mtime**，直接写；
+    //      · 写**真相侧** ＝ 上面那条已经拦掉了，这里只保留 mtime 作为**最后的**拦网（--force 可越过）。
+    const toIsMirror = toMirrorRoot
+    const toM = fs.existsSync(to) ? fs.statSync(to).mtimeMs : 0
+    if (!toIsMirror && toM > fs.statSync(from).mtimeMs && !FORCE) {
+      console.log(`  ⛔ ${x.rel}：目标比源**新**（差 ${((toM - fs.statSync(from).mtimeMs) / 3600000).toFixed(1)} h）⇒ 拒绝覆盖（要覆盖加 --force）`)
+      skipped++; continue
+    }
+    fs.mkdirSync(path.dirname(to), { recursive: true })
+    fs.copyFileSync(from, to)
+    // 🔴 保护 ③：**拷贝前后各量一次 SHA 并打印**。"打印 ✅ 已同步"不能替代量测 ——
+    //    gen31 那次事故就是在打了 ✅ 的同时把源覆盖成了旧版。
+    const fromAfter = sha(from), toAfter = sha(to)
+    const srcUnchanged = fromBefore === fromAfter
+    const copyLanded = toAfter === fromAfter
+    if (!srcUnchanged) { console.log(`  ❌ ${x.rel}：**源在拷贝过程中被改了**（${fromBefore.slice(0, 12)} → ${fromAfter.slice(0, 12)}）⇒ 立刻停手排查`); failed++; continue }
+    if (!copyLanded) { console.log(`  ❌ ${x.rel}：写完回读不一致（目标 ${toAfter.slice(0, 12)} ≠ 源 ${fromAfter.slice(0, 12)}）`); failed++; continue }
+    console.log(`  ✓ ${x.rel}：源 ${fromBefore.slice(0, 12)}（拷贝前后未变）｜目标 ${toBefore.slice(0, 12)} → ${toAfter.slice(0, 12)}（＝源）`)
+    ok++
   }
   console.log(`  ${failed ? '❌' : '✅'} 同步 ${ok}｜跳过 ${skipped}｜校验失败 ${failed}`);
   if (failed) { drift = 999; break }

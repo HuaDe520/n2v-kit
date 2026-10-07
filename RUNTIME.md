@@ -89,3 +89,40 @@ powershell -ExecutionPolicy Bypass -File D:\dsh\n2v-kit\kit.ps1 restart comfy   
 - **"逃逸启动"是什么意思**：用 WMI（`Win32_Process.Create`）起进程，父进程是系统服务 `WmiPrvSE.exe`，
   所以这些服务**能活过 DSH 重启**；反过来它们也不会随 agent 关闭而消失 —— 这就是必须有个统一停止入口的原因。
 - **本机只有 Windows PowerShell 5.1（没有 pwsh 7）**：`.ps1` 一律**纯 ASCII**（`kit.ps1` 已保证：22176 字节、零非 ASCII 字符、无 BOM）。
+
+---
+
+## 7. 🔴 `sync.mjs`（三处部署的同步器）—— **它的 `--force` 曾经把工作副本覆盖成旧镜像**（2026-10-07 gen31 实测）
+
+**事故经过（不是推测，是当场丢过一次数据）**：
+在**工作副本** `D:\dsh\output\experience\MAINTENANCE.md` 写好一条经验后，跑
+`node sync.mjs --go --dir proj2kit --only experience --force`（因为工具提示"目标比源新 ⇒ 拒绝覆盖"），
+它打印 **`✅ 同步 2｜跳过 0｜校验失败 0`** —— 而**实测结果是把仓里那份旧镜像覆盖回了工作副本**，
+刚写的内容没了、文件 mtime 还**倒退**。判据：跑完之后
+`(Get-FileHash D:\dsh\output\experience\MAINTENANCE.md)` **等于** `(Get-FileHash D:\dsh\n2v-kit\experience\MAINTENANCE.md)`
+—— 两边**逐字节相同**，而替换前的源与之不同 ⇒ **源被目标覆盖了**。
+
+**三个根因（全部已修）**：
+1. **方向按"位置"猜**：旧代码是 `from = DIR==='kit2proj' ? src : dst`，而 `experience` 那一对的 `src` 恰好是**工作副本**
+   （真相反着）⇒ `--dir proj2kit` 在这条链上解析出的两个路径**与名字语义相反**。
+2. **相对路径没相对同一个根拼**：skills 那类 target 的根已是**子目录**，再 `path.join(root, 'skills/x/SKILL.md')`
+   就写进一个**不存在的嵌套路径**，真目标一个字节没动而工具照样报 ✅。
+3. **mtime 被当成主判据**：两份文件同毫秒写入时 `toM > fromM` 随机成立 ⇒ 正常同步被判成"目标更新"而挡下
+   （本机还存在 345.9 h 量级的时钟/时区偏差，见经验分册 `by-scene/encoding-paths.md` 第 114 条那类坑）。
+
+**修法（每条都有反测）**：
+- 每个 target 只声明**角色**（`kitRoot` / `projRoot` / `truth`），方向**按角色解析**，不按位置猜；
+- **方向不许跨越真相侧**：`skills`/`chain`/`plugins` 真相在仓 ⇒ 只许 `kit2proj`；`experience` 真相在工作副本 ⇒ 只许 `proj2kit`。
+  反向默认**一律拒**；确实要用镜像恢复工作副本时，**显式**加 `--allow-truth-overwrite`（它会打印"正在覆盖真相侧"）。
+- **`--force` 只管"覆盖较新目标"，不管方向** —— 别再拿它当"我知道我在干什么"的开关；
+- **拷贝前后各量一次 SHA 并打印**（源必须不变、目标必须等于源）："打印 ✅ 已同步"**不能**替代量测，这正是事故的直接教训。
+
+**用法**：
+```powershell
+node D:\dsh\n2v-kit\sync.mjs --check                                   # 只报（门禁用的就是它，默认不改任何东西）
+node D:\dsh\n2v-kit\sync.mjs --go --dir proj2kit --only experience     # 工作副本 → 仓镜像（经验的合法方向）
+node D:\dsh\n2v-kit\sync.mjs --go --dir kit2proj --only skills         # 仓的技能 → 部署（技能的合法方向）
+```
+**反测**：`node D:\dsh\n2v-kit\_t31-sync-dirtest.mjs` —— 全在 `%TEMP%` 沙箱里对拷，**9/9 通过**才允许碰真数据。
+🔴 **纪律：改完任何"双份"文件，先 `--check`；要同步先跑反测；碰经验仓库前先备份 SHA。**
+
