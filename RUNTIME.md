@@ -122,7 +122,32 @@ powershell -ExecutionPolicy Bypass -File D:\dsh\n2v-kit\kit.ps1 restart comfy   
 node D:\dsh\n2v-kit\sync.mjs --check                                   # 只报（门禁用的就是它，默认不改任何东西）
 node D:\dsh\n2v-kit\sync.mjs --go --dir proj2kit --only experience     # 工作副本 → 仓镜像（经验的合法方向）
 node D:\dsh\n2v-kit\sync.mjs --go --dir kit2proj --only skills         # 仓的技能 → 部署（技能的合法方向）
+node D:\dsh\n2v-kit\sync.mjs --go --dir kit2proj --only skills --prune # 额外清**镜像侧多余项**（默认关，见 §7.1）
 ```
+
+### 7.1 `--prune`（2026-10 gen32 新增）—— 补上"只增不删"这个洞
+
+**为什么要有它**：`sync.mjs` 的 `compare()` 只走**源侧**清单 ⇒ 它天然看不见"镜像侧多出来的文件"
+（作者原话：「只报"源有而副本缺/不同"，不管副本多出来的」）。后果是
+**任何"删"操作都只作用于源侧，镜像侧永久残留** —— 实测：仓里清了技能侧 `.bak`，
+部署侧那 5 份一直留到 gen32（422 KB）；它们**永远不会**被 `--check` 报出来。
+
+**四条限制（缺一不可，都不要"简化"掉）**：
+1. **必须 `--prune` ＋ `--go`**：只给 `--prune` 不带 `--go` 会打印「只读不写」；
+   完全不给自己就等于旧版行为，**一模一样**。
+2. **只清镜像侧，真相侧一个字节不碰**（写真相侧＝丢数据，见本文档上方那起事故）。
+   每条删除前还做一道硬断言：解析后的绝对路径必须落在镜像侧之内，否则**拒绝删除**。
+3. **逐 target 显式声明 `prunable: true`** —— 目前只有 `skills` 与 `plugins` 开。
+   🔴 **`chain` 与 `experience` 一律拒绝**，理由是硬的：
+   · `chain` 是**"并入项目根"、不是镜像** —— 项目根有成百个项目自有文件，
+     对它做"删掉镜像侧多余项"会把**整个项目删光**；
+   · `experience` 是 **agent 正在写的工作副本**（真相侧）。
+4. **命中该 target 的 `skip` 正则一律跳过** —— `last-mount.json`（插件挂载时自写的运行态文件）、
+   `*.bak`（经验仓库的**孤本**，SYSTEM-REVIEW §2.0 更正：那批要留）因此天然安全。
+   且每条**先打印 sha256 再删、删完回读确认**（"打印 ✅"不能替代量测 —— gen31 事故的直接教训）。
+
+> 安全用法：先 `--check --prune` 看清"多余几个"，再决定要不要 `--go ... --prune`。
+
 **反测**：`node D:\dsh\n2v-kit\_t31-sync-dirtest.mjs` —— 全在 `%TEMP%` 沙箱里对拷，**9/9 通过**才允许碰真数据。
 🔴 **纪律：改完任何"双份"文件，先 `--check`；要同步先跑反测；碰经验仓库前先备份 SHA。**
 

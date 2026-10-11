@@ -40,6 +40,17 @@ const JSON_OUT = process.argv.includes('--json');
 const FORCE = process.argv.includes('--force');
 // 显式允许"覆盖真相侧"（默认拒）。gen31 事故后新增：`--force` 不管方向，只管"目标较新"。
 const ALLOW_TRUTH_OVERWRITE = process.argv.includes('--allow-truth-overwrite');
+// 🔴 2026-10 gen32 新增：**镜像侧清理**（默认关，必须显式给）。
+//   为什么需要：`compare()` 只走**源侧**清单 ⇒ 工具天然看不见"镜像侧多出来的文件"，
+//   于是**任何"删"操作都只作用于源侧、镜像侧永久残留**（实测：仓里清了技能侧 `.bak`，
+//   部署侧那 5 份一直留到本代，共 422 KB）。见 `_deleted-deploy-bak-2026-10.md`。
+//   为什么默认关、且为什么**逐 target 显式开**（`prunable: true`）：
+//     "镜像侧多出来的"**不一定该删** —— 有的是运行态文件（`last-mount.json`）、
+//     有的是**孤本**（经验仓库的 `.bak`，SYSTEM-REVIEW §2.0 更正：那批要留），
+//     更要命的是 **`chain` 目标是"并入项目根"、不是镜像**：项目根有成百个项目自有文件，
+//     若对它做"删掉镜像侧多余项"，会把**整个项目删光**。⇒ 只给"目标目录专属于本镜像"的
+//     target（skills / plugins）开这个能力，其余一律不做，且只清镜像侧、真相侧一个字节不碰。
+const PRUNE = process.argv.includes('--prune');
 const oi = process.argv.indexOf('--only');
 const ONLY = oi >= 0 ? process.argv[oi + 1] : null;
 const di = process.argv.indexOf('--dir');
@@ -122,7 +133,7 @@ const targets = [];
 if (!ONLY || ONLY === 'skills') {
   for (const sk of fs.readdirSync(path.join(KIT, 'skills'), { withFileTypes: true })) {
     if (sk.isDirectory()) {
-      targets.push({ kitRoot: path.join(KIT, 'skills', sk.name), projRoot: path.join(SKILLS_DST, sk.name), truth: 'kit', label: 'skills/' + sk.name })
+      targets.push({ kitRoot: path.join(KIT, 'skills', sk.name), projRoot: path.join(SKILLS_DST, sk.name), truth: 'kit', label: 'skills/' + sk.name, prunable: true })
     }
   }
 }
@@ -142,8 +153,8 @@ if (!ONLY || ONLY === 'plugins') {
   for (const pl of fs.readdirSync(path.join(KIT, 'plugins'), { withFileTypes: true })) {
     if (!pl.isDirectory()) continue;
     const k = path.join(KIT, 'plugins', pl.name)
-    targets.push({ kitRoot: k, projRoot: path.join(LEGACY, pl.name), truth: 'kit', label: 'plugins~活目录/' + pl.name, skip: RUNTIME_SKIP })
-    targets.push({ kitRoot: k, projRoot: path.join(BUNDLE, pl.name), truth: 'kit', label: 'plugins~bundle/' + pl.name, skip: RUNTIME_SKIP })
+    targets.push({ kitRoot: k, projRoot: path.join(LEGACY, pl.name), truth: 'kit', label: 'plugins~活目录/' + pl.name, skip: RUNTIME_SKIP, prunable: true })
+    targets.push({ kitRoot: k, projRoot: path.join(BUNDLE, pl.name), truth: 'kit', label: 'plugins~bundle/' + pl.name, skip: RUNTIME_SKIP, prunable: true })
   }
 }
 if (!ONLY || ONLY === 'experience') {
@@ -183,15 +194,59 @@ for (const t of targets) {
   }
   report.push({ label: r.label, same, bad });
   drift += bad.length;
-  if (bad.length === 0 || !GO) continue;
 
-  // ── 执行同步 ────────────────────────────────────────────────────────────
-  let ok = 0, skipped = 0, failed = 0;
-  // 角色 → 具体路径（**一处推导，后面全用它**；不再各处重复写"哪边是真相"）
+  // 角色 → 具体路径（**一处推导，后面全用它**）。
+  // 🔴 2026-10 gen32：这组定义由"执行同步"段**上提到此**（原来在下面那句 `continue` 之后）。
+  //   原因：`--prune` 在"内容已一致（bad=0）"时**也要跑** —— 而镜像侧多余文件恰恰常出现在
+  //   "内容全一致"的情况下，旧位置一 `continue` 就永远够不着，等于功能不存在。
   const truthPath = t.truth === 'proj' ? t.projRoot : t.kitRoot
   const mirrorPath = t.truth === 'proj' ? t.kitRoot : t.projRoot
   // 合法方向**由真相侧推导**（不逐个 target 手写，避免抄漏）：真相在仓 ⇒ 只能 kit2proj；真相在活侧 ⇒ 只能 proj2kit。
   const allowedDir = t.allowedDir || (t.truth === 'kit' ? 'kit2proj' : 'proj2kit')
+
+  // ── 镜像侧清理（`--prune`，**默认关**）──────────────────────────────────────
+  if (PRUNE) {
+    if (!GO) {
+      console.log(`\n=== ${t.label} · 镜像侧清理 ===\n  ⏭ --prune 只读不写：要真删请同时给 --go（避免"看一眼"就把文件删了）`);
+    } else if (!t.prunable) {
+      console.log(`\n=== ${t.label} · 镜像侧清理 ===\n  ⛔ 本对**不是镜像关系**（未声明 prunable）⇒ 拒绝清理。`);
+      console.log(`     理由：本对的目标目录可能与别人**共用**（如 chain 是"并入项目根"，项目根有成百个项目自有文件）`);
+      console.log(`     ⇒ 对它做"删掉镜像侧多余项"会把整个项目删光。只有"目录专属于本镜像"的 target 才许清（skills / plugins）。`);
+    } else if (DIR !== allowedDir) {
+      console.log(`\n=== ${t.label} · 镜像侧清理 ===\n  ⛔ 本次方向 ${DIR} ≠ 本对合法方向 ${allowedDir} ⇒ 跳过清理（清理只做"源 → 镜像"这一向）`);
+    } else if (!fs.existsSync(t.projRoot)) {
+      console.log(`\n=== ${t.label} · 镜像侧清理 ===\n  ⏭ 镜像侧不存在，无需清理`);
+    } else {
+      const keep = (rel) => (t.skip && t.skip.test(rel));
+      const srcRels = new Set(walkFiles(t.kitRoot).filter((rel) => !keep(rel)));
+      const extras = walkFiles(t.projRoot).filter((rel) => !srcRels.has(rel) && !keep(rel));
+      console.log(`\n=== ${t.label} · 镜像侧清理（--prune 已开）===  源 ${srcRels.size} 个 ｜ 镜像侧多余 ${extras.length} 个`);
+      let pruned = 0, refused = 0;
+      for (const rel of extras) {
+        const p = side(t, 'projRoot', rel);
+        const abs = path.resolve(p);
+        // 硬断言（两条）：**绝不删真相侧**，且必须确实在镜像侧之内。
+        if (abs.startsWith(path.resolve(truthPath) + path.sep)) {
+          console.log(`  ⛔ ${rel}：落在**真相侧**（${truthPath}）⇒ 拒绝删除`); refused++; continue
+        }
+        if (!abs.startsWith(path.resolve(mirrorPath) + path.sep)) {
+          console.log(`  ⛔ ${rel}：不在镜像侧（${mirrorPath}）⇒ 拒绝删除`); refused++; continue
+        }
+        // 先量后删、删完回读（"打印 ✅"不能替代量测 —— gen31 事故的直接教训）
+        const h = sha(p);
+        fs.unlinkSync(p);
+        const gone = !fs.existsSync(p);
+        console.log(`  ${gone ? '🗑' : '❌'} ${rel}：sha256 ${h.slice(0, 12)} ⇒ ${gone ? '已删（镜像侧多余项）' : '**删除失败**'}`);
+        if (gone) pruned++; else { refused++; drift = 999 }
+      }
+      console.log(`  清理 ${pruned}｜拒绝 ${refused}`);
+    }
+  }
+
+  if (bad.length === 0 || !GO) continue;
+
+  // ── 执行同步 ────────────────────────────────────────────────────────────
+  let ok = 0, skipped = 0, failed = 0;
   for (const x of bad) {
     const from = DIR === 'kit2proj' ? side(t, 'kitRoot', x.rel) : side(t, 'projRoot', x.rel);
     const to = DIR === 'kit2proj' ? side(t, 'projRoot', x.rel) : side(t, 'kitRoot', x.rel);
