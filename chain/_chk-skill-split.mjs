@@ -139,6 +139,29 @@ for (const [name, cfg] of Object.entries(SKILLS)) {
     const n = origLines.filter((l) => l.trim()).length;
     pass(`逐行反查：原文 ${n} 个非空行**全部**在分册或主文件中存活（启动协议区按"已被取代"排除）`);
   }
+
+  // ④ 表册一致（**人肉维护两份**的漂移检查；2026-10 gen32 加）
+  //   `SKILL.md` 的「行动索引」表 与 `stages/_index.json` 是**同一份信息的两个副本**
+  //   （审计实测两者逐条等价，但**没有任何门禁保证它们一致** ⇒ 改了一份忘另一份就静默漂移）。
+  //   判据：`_index.json` 的每个 `file` 都必须在 `SKILL.md` 里以 `` `stages/<file>` `` 出现；
+  //   反过来，SKILL.md 表里指向**本技能磁盘上真实存在**的 `stages/*.md` 也必须在 `_index.json` 里。
+  //   ⚠️ **不动 `_index.json` 的数组结构**：`_skill-core.mjs` / `_skill-gate-hint.mjs`
+  //      都按数组读它（`idx.map(...)`），改成 `{version,hash,items}` 会一次打断两个读取方。
+  try {
+    const idx = JSON.parse(fs.readFileSync(path.join(stageDir, '_index.json'), 'utf8'));
+    if (!Array.isArray(idx)) {
+      fail('_index.json 不是数组（_skill-core.mjs / _skill-gate-hint.mjs 都依赖数组结构）');
+    } else {
+      const skillMd = fs.readFileSync(path.join(cfg.dir, 'SKILL.md'), 'utf8');
+      const inMd = new Set([...skillMd.matchAll(/`stages\/([^`]+\.md)`/g)].map((m) => m[1]));
+      const inIdx = new Set(idx.map((x) => x.file));
+      const missMd = [...inIdx].filter((f) => !inMd.has(f));
+      const missIdx = [...inMd].filter((f) => files.includes(f) && !inIdx.has(f));
+      if (missMd.length) fail(`_index.json 有 ${missMd.length} 项没进 SKILL.md 的索引表：${missMd.join(' / ')}`);
+      else if (missIdx.length) fail(`SKILL.md 索引表有 ${missIdx.length} 项没进 _index.json：${missIdx.join(' / ')}`);
+      else pass(`表册一致：_index.json ${inIdx.size} 项 ↔ SKILL.md 索引表 ↔ 磁盘 ${files.length} 册`);
+    }
+  } catch (e) { fail(`_index.json 读取/解析失败：${e.message}`); }
 }
 
 console.log('\n' + (bad ? `❌ ${bad} 项失败` : '✅ 内容存活门禁通过：账目平衡 + 锚点在 + 逐行无丢失 + 每册头部齐'));
