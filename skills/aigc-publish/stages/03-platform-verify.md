@@ -89,4 +89,43 @@ note: <这次是为了回答哪个问题>
 |---|---|---|
 | B站用户协议 | `https://www.bilibili.com/protocal/licence.html`（真浏览器） | 拿到 12,885 字；权利保证在 **4.2**、AI 标识在 **5.7** |
 | B站社区公约 | `member.bilibili.com/studio/convention/content?index=N-M&navhide=1` **爆破 index** | 14 个唯一分节；AI 标识确切文本「**含AI生成内容**」在小节里 |
-| B站活动页 / 创作激励门槛 / 侵权投诉指引 | ⚠️ **尚未抓到**（落地页只有 1,000~1,600 字，需在**创作中心里点进去**） | 见 §6.5：签约前必须补齐 |
+| B站活动页 / 创作激励门槛 / 侵权投诉指引 | ⚠️ **别猜 URL，也别点页面** —— 用下面「录网络响应找接口」的办法 | 2026-10-11 实测：前两者已拿到一手正文；活动规则不在活动清单里（见末行） |
+
+### 8.1 ★ 通用一招：**让站点自己告诉你接口**（2026-10-11 实测有效，省一大半力气）
+
+JS 渲染的页面（帮助中心/创作中心/活动页）用"猜 URL + 抓正文"往往只拿到 1k 字落地页。
+**正解**：在真浏览器里打开该页，**录下它自己发出的 JSON 请求**，然后直接用**页面内 `fetch`**（带登录态）取数据：
+
+```python
+# Playwright：先录响应，把 JSON 接口捞出来
+def on_resp(r):
+    ct = (r.headers or {}).get("content-type", "")
+    if r.status == 200 and "json" in ct and "bilibili" in r.url:
+        print(len(r.text()), r.url)          # ← 接口现形
+page.on("response", on_resp)
+page.goto("https://www.bilibili.com/blackboard/help.html", wait_until="domcontentloaded")
+
+# 再在页面里 fetch（cookie/referer 自动带上，不用自己拼鉴权）
+page.evaluate("""async (u) => (await fetch(u, {credentials:'include'})).text()""", api_url)
+```
+
+**实测捞到的 B 站接口（可直接复用）**：
+
+| 接口 | 拿到什么 |
+|---|---|
+| `api.bilibili.com/x/web-goblin/help/list?parentTypeId=294` | 帮助中心**分类清单**（51 类，带 `questionTypeName`；`[342] 创作激励计划`、`[368] 版权相关`、`[334] 投稿规则`） |
+| `api.bilibili.com/x/web-goblin/help/detail?questionTypeId=<类id>` | 该类**文章正文** —— 在 `data.detail.items[].answerDesc`（**含 HTML，要剥标签**） |
+| `member.bilibili.com/x/web/activity/index` | **活动清单**：`[{id,name,act_url,stime,etime,hot}]` |
+
+⚠️ 三条经验：① 帮助中心**没有** `help/search` 接口（404）；② `help/detail` 的正文**不在** `data.list`（那是 `null`），
+在 `data.detail.items[].answerDesc`；③ 参数名是 `questionTypeId`，**不是** `questionId`。
+
+### 8.2 实测结论（2026-10-11）
+
+- ✅ **创作激励门槛** → `questionTypeId=342`（15 篇）→ 落盘 `bili-help-342-incentive.md`；
+- ✅ **侵权投诉 + 授权证明** → `questionTypeId=368`（15 篇）→ `bili-help-368-copyright.md`。
+  ★ 其中「**有版权方授权如何证明**」逐字给出：**邮件发正式授权合同等材料至 `help@bilibili.com`** ⇒
+  这就是 `rights.json` 的 `direct_license.contract_ref` 将来要交的东西；
+- ❌ **觉醒漫剧计划 2.0 不在活动中心**：`activity/index` 的 10 个在办活动全是游戏/音乐二创。
+  ⇒ 下一步入口按可信度：① 创作中心 → 漫剧专区/长期计划页；② B站官方账号动态/公告（站内搜索）；③ 漫画·动画分区公告。
+
