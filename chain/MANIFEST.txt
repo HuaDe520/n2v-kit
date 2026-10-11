@@ -2,14 +2,16 @@
 # 判据：按类别白名单匹配，且排除代际一次性 _tNN-*
 
 ## gates
+     8.6 KB  _chk-ai-label.mjs
      6.3 KB  _chk-ask-gate.mjs
     11.3 KB  _chk-assets-manifest.mjs
     20.5 KB  _chk-attribution.mjs
      1.8 KB  _chk-audio.py
      6.0 KB  _chk-costgate-mount.mjs
     10.7 KB  _chk-exp-rules.mjs
-     9.5 KB  _chk-font-license.mjs
+    10.7 KB  _chk-font-license.mjs
     14.3 KB  _chk-gate-rules.mjs
+     8.1 KB  _chk-rights-chain.mjs
     13.7 KB  _chk-gpu-owner.mjs
     11.1 KB  _chk-n2v-spec.mjs
      2.7 KB  _chk-patch-yaml.mjs
@@ -42,6 +44,7 @@
 ## routers
      4.7 KB  _exp-for.mjs
      2.2 KB  _exp-gate-hint.mjs
+     6.8 KB  _mk-asset-ledger.mjs
      3.3 KB  _skill-archive.mjs
     10.7 KB  _skill-core.mjs
      8.6 KB  _skill-for.mjs
@@ -76,7 +79,7 @@
 # 全库渲染脚本已统一指向 D:\dsh\fonts\*.ttf（OFL 免费商用），替换掉系统字体（方正/中易版权）。
 # ⚠️ Windows 只有**可变字体**，而 NotoSansSC-VF 的**默认实例是 Thin**（旧字重的 44%）
 #   ⇒ 必须先生成静态实例；换机器 / 字体丢了就跑这个脚本重建。
-     4.1 KB  _mk-fonts.py
+     3.1 KB  _mk-fonts.py
 
 ## workbench
     13.0 KB  _workbench/build-workbench.mjs

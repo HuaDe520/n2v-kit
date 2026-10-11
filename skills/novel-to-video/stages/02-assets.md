@@ -2,7 +2,7 @@
 
 > ## 🚩 什么时候**必须**读我：要建角色卡 / 出定妆矩阵任一格 / 建场景净场图 / 建道具卡 / 改资产标注语法或术语表
 > **怎么保证不靠记性**：跑 `node <项目>/_skill-for.mjs assets`
-> 本场景相关门禁：`_chk-assets-manifest.mjs` ｜ `_qa-cell-gate.py`（交付前自检）
+> 本场景相关门禁：`_chk-assets-manifest.mjs` ｜ `_qa-cell-gate.py`（交付前自检）｜ `_mk-asset-ledger.mjs`（**素材来源台账**，2026-10 gen32 新增：定妆图/参考图/场景图的来源与许可要登记，尤其**真人照片**——作参考图/垫图生成动漫角色，只要**可识别**就是肖像风险）
 > ⚠️ 本册是从 `SKILL.md` **逐字搬运**的（不重写）；原版全文在同目录 `archive/SKILL-full-*.md`。
 
 ---
