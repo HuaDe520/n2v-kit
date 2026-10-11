@@ -1,0 +1,38 @@
+[
+ {
+  "file": "01-rights-source.md",
+  "title": "素材来源与授权链",
+  "when": "要立项 / 要选材 / 要做公版判定 / 要签平台 IP / 要登记授权链",
+  "gates": "`_chk-rights-chain.mjs`"
+ },
+ {
+  "file": "02-compliance-kit.md",
+  "title": "合规四件套",
+  "when": "一集要交付 / 门禁红了不知道怎么改 / 要过审前自查 / 要加新门禁",
+  "gates": "`_chk-font-license.mjs` ｜ `_chk-ai-label.mjs` ｜ `_chk-rights-chain.mjs` ｜ `_mk-asset-ledger.mjs --check`"
+ },
+ {
+  "file": "03-platform-verify.md",
+  "title": "平台事实的核实与存证",
+  "when": "要看某平台能不能投 / 要查门槛与分账 / 准备签约 / 见到一条二手数字 / 要抓一个新平台",
+  "gates": "（无；**故意不做门控** —— 平台数字会变、机器判据不稳定）"
+ },
+ {
+  "file": "04-submit-pack.md",
+  "title": "投稿包",
+  "when": "要投稿 / 要写标题简介 / 要做封面 / 要定分区与话题 / 要交付待提交包",
+  "gates": "（硬规则清单人工核；合规四项见 02 册）"
+ },
+ {
+  "file": "05-submit-and-log.md",
+  "title": "提交与留痕",
+  "when": "要真提交 / 要备案 / 要签协议 / 要对外发布 / 要留证据",
+  "gates": "（无；**对外发布与签约由本人操作**）"
+ },
+ {
+  "file": "06-review-feedback.md",
+  "title": "审核跟踪 · 拒绝归因 · 反馈闭环",
+  "when": "被拒了 / 要盯审核 / 要采样评论 / 要做「让子弹飞」裁决 / 要记账",
+  "gates": "（无；反哺目标见该册 §4）"
+ }
+]

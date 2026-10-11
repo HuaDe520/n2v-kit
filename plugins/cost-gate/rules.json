@@ -48,7 +48,8 @@
    "n2v": "C:/Users/Administrator/.agents/skills/novel-to-video",
    "stv": "C:/Users/Administrator/.agents/skills/script-to-video",
    "exp": "D:/dsh/output/experience",
-   "proj": "D:/dsh/n2v-projects/高武万族我在模拟中飞升未来"
+   "proj": "D:/dsh/n2v-projects/高武万族我在模拟中飞升未来",
+   "pub": "C:/Users/Administrator/.agents/skills/aigc-publish"
   },
   "maps": [
    {
@@ -260,6 +261,50 @@
     ],
     "pathMatch": "\\.(cmd|ps1)$",
     "why": "写 Windows 脚本（.cmd/.ps1）时的编码与路径坑：`.cmd` 必须 CRLF+纯 ASCII、`.ps1` 要 BOM 或纯 ASCII、PS 5.1 把无 BOM 的 UTF-8 当 GBK（第 101/104/132 条）"
+   },
+   {
+    "key": "rights-source",
+    "where": "pub",
+    "manual": "stages/01-rights-source.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "rights\\.json$",
+    "why": "**授权链登记**（公版/原创/平台IP/直接授权四选一）—— 写 rights.json 之前必须先读它（门禁：_chk-rights-chain.mjs；公版要核卒年，平台IP要核期限与独家冲突）"
+   },
+   {
+    "key": "compliance-kit",
+    "where": "pub",
+    "manual": "stages/02-compliance-kit.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "(ai-label\\.json|assets-ledger\\.json)$",
+    "why": "**AI 标识登记与素材台账** —— 写这两个文件就是\"该过合规四件套\"的时刻（门禁：_chk-font-license / _chk-ai-label / _chk-rights-chain / _mk-asset-ledger --check）"
+   },
+   {
+    "key": "submit-pack",
+    "where": "pub",
+    "manual": "stages/04-submit-pack.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "submit-pack\\.md$",
+    "why": "**投稿包**（标题/封面/时长/分区/话题/文案）—— 平台硬规则逐条都在这册（封面须与片名一致、不得自称\"与平台共同出品\"、集数词禁忌）"
+   },
+   {
+    "key": "submit-and-log",
+    "where": "pub",
+    "manual": "stages/05-submit-and-log.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "(^|[\\\\/])publish[\\\\/]",
+    "why": "**提交与留痕**（publish/ 下的回执、条款页、备案、状态）—— 对外发布与签约由本人操作，留证格式在这册"
    }
   ],
   "coverage": {
@@ -458,6 +503,32 @@
      "f": "exp/by-scene/n2v-form-baseline.md",
      "s": "noTrigger",
      "why": "形态/节奏基准与对标方法：由 _exp-for.mjs 按动作取用（不拦工具调用）；判据 ②「单条字幕 ≤2.5s」可机检，待第二次复发时升级成拼装前断言"
+    },
+    {
+     "f": "pub/01-rights-source.md",
+     "s": "branch"
+    },
+    {
+     "f": "pub/02-compliance-kit.md",
+     "s": "branch"
+    },
+    {
+     "f": "pub/03-platform-verify.md",
+     "s": "noTrigger",
+     "why": "平台事实的**核实方法**：数字须每次回一手来源复核（与本仓 exp/by-scene/n2v-platform-publish.md 的既有判据一致）—— 平台数字数周即变，机器判据不稳定，故意不做门控"
+    },
+    {
+     "f": "pub/04-submit-pack.md",
+     "s": "branch"
+    },
+    {
+     "f": "pub/05-submit-and-log.md",
+     "s": "branch"
+    },
+    {
+     "f": "pub/06-review-feedback.md",
+     "s": "noTrigger",
+     "why": "它的触发时刻是「被拒了 / 要采样评论 / 要做让子弹飞裁决」—— 这些是**事件**不是**工具调用或产物路径**，挂 pathMatch 会误报；裁决窗口那部分已由 n2v 05 册覆盖"
     }
    ]
   }

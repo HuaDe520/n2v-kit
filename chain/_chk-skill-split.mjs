@@ -46,6 +46,17 @@ const SKILLS = {
       '反哺技能', '反哺工坊', '联动：', '经验仓库', '03-character-sheets.md',
     ],
   },
+  // 🔴 2026-10 gen32 新增第三个技能。**它是新建的、没有拆册前原文** ⇒
+  //    上面那段"无 archive 则 ③ 不适用"的判定就是为它写的。
+  //    锚点挑的是"这一册没它就等于没写"的判据串（合规结论与门禁名）。
+  'aigc-publish': {
+    dir: 'C:/Users/Administrator/.agents/skills/aigc-publish',
+    anchors: [
+      '含AI生成内容', 'rights.json', 'death_year', 'public-domain', 'platform-ip', 'direct-license',
+      '_chk-rights-chain.mjs', '_chk-font-license.mjs', '_chk-ai-label.mjs', '_mk-asset-ledger.mjs',
+      '改编权', '信息网络传播权', '无权代理', '让子弹飞', '先备案、后上线', '虎皮裙',
+    ],
+  },
 };
 
 let bad = 0;
@@ -56,11 +67,19 @@ for (const [name, cfg] of Object.entries(SKILLS)) {
   console.log(`\n${'='.repeat(88)}\n${name}\n${'='.repeat(88)}`);
 
   const arcDir = path.join(cfg.dir, 'archive');
-  const arc = fs.readdirSync(arcDir).filter((f) => f.startsWith('SKILL-full-')).sort().pop();
-  const original = fs.readFileSync(path.join(arcDir, arc), 'utf8');
-  // 归档文件 = 头 + 原文；取【归档】标记之后的正文
-  const cut = original.lastIndexOf('# 网文小说') >= 0 ? original.lastIndexOf('# 网文小说') : original.lastIndexOf('# 剧本 →');
-  const origText = original.slice(cut);
+  // 🔴 2026-10 gen32：**新建技能没有"拆册前原文"** ⇒ `archive/` 可能压根不存在。
+  //   旧代码在这里直接 readdirSync ⇒ 会**崩**（而不是报一条清楚的"不适用"）。
+  //   现在显式区分三态：有归档 ⇒ 照常逐行反查；无归档 ⇒ 判 **③ 不适用**（并说明为什么），
+  //   ①册头四件 / ②锚点 / ④表册一致**照常跑** —— 新建技能不该因此变成"裸奔"。
+  const arcList = fs.existsSync(arcDir) ? fs.readdirSync(arcDir).filter((f) => f.startsWith('SKILL-full-')).sort() : [];
+  const hasArchive = arcList.length > 0;
+  let origText = null;
+  if (hasArchive) {
+    const original = fs.readFileSync(path.join(arcDir, arcList.pop()), 'utf8');
+    // 归档文件 = 头 + 原文；取【归档】标记之后的正文
+    const cut = original.lastIndexOf('# 网文小说') >= 0 ? original.lastIndexOf('# 网文小说') : original.lastIndexOf('# 剧本 →');
+    origText = original.slice(cut);
+  }
 
   const stageDir = path.join(cfg.dir, 'stages');
   const files = fs.readdirSync(stageDir).filter((f) => f.endsWith('.md')).sort();
@@ -122,6 +141,11 @@ for (const [name, cfg] of Object.entries(SKILLS)) {
     // ⚠️ 替换成**空串**（不是标记行）：逐行反查会把"标记行"当成"该存活的一行"，
     //    于是门禁自己造出一行"真丢了"（实测踩到）。空行会被 `if (!s.trim()) continue` 跳过。
     '');
+  if (origText === null) {
+    // 新建技能：没有"拆册前原文"⇒ 逐行还原**不适用**。
+    // ⚠️ 这是**显式跳过**（说明原因），不是"通过"也不是"失败" —— 避免后人以为它被检查过。
+    pass('无拆册前原文（**新建技能**）⇒ ③「逐行还原」**不适用**，显式跳过；①册头 / ②锚点 / ④表册一致照常');
+  } else {
   const origBody = stripDupPrinciples(stripProtocol(origText));
   const poolBody = stripProtocol(pool);
   const origLines = origBody.split('\n');
@@ -138,6 +162,7 @@ for (const [name, cfg] of Object.entries(SKILLS)) {
   } else {
     const n = origLines.filter((l) => l.trim()).length;
     pass(`逐行反查：原文 ${n} 个非空行**全部**在分册或主文件中存活（启动协议区按"已被取代"排除）`);
+  }
   }
 
   // ④ 表册一致（**人肉维护两份**的漂移检查；2026-10 gen32 加）
