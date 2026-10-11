@@ -43,6 +43,7 @@
      2.2 KB  _exp-gate-hint.mjs
      3.3 KB  _skill-archive.mjs
     10.7 KB  _skill-core.mjs
+     8.6 KB  _skill-for.mjs
     10.8 KB  _skill-gate-hint.mjs
      9.6 KB  _skill-split.mjs
 
