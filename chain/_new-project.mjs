@@ -200,6 +200,32 @@ if (fs.existsSync(HAND)) {
   L(`④ 交接单不存在（--existing 且老项目没生成？）⇒ 跳过`);
 }
 
+// ── ⑤ 拉起配套（看门狗等）────────────────────────────────────────────────
+// **为什么必须用 kit.ps1**：它是这套配套的**统一控制面**（`workbench | workshop | comfy | watchdog | all` × start/stop/status），
+// 且它的注释里处理掉两条硬规则 —— ① DSH 的 shell 在 Windows job object 里 ⇒ 直接 Start-Process 的进程会**随 DSH 一起死**
+// （必须走 WMI `Win32_Process.Create` 逃逸）；② 自我匹配陷阱（调用方命令行里含关键词 ⇒ 会把自己当成看门狗）。
+// 配套清单：workbench(8898，含**自动交接看门狗**) ／ workshop(8899) ／ comfy(8188) ／ watchdog(游离看门狗)。
+// 默认只拉 **workbench**（它本身就带自动交接看门狗）；comfy 会占 GPU，不默认拉。
+const SERVICES = opt('services', 'workbench');
+if (SERVICES === 'none') {
+  L(`⑤ 跳过拉起配套（--services none）`);
+} else {
+  const kitPs1 = path.join(KIT, 'kit.ps1');
+  if (!fs.existsSync(kitPs1)) {
+    L(`⑤ ⚠️ 找不到 kit.ps1（${kitPs1}）⇒ 跳过拉起配套；可手动：powershell -File <kit>\kit.ps1 start ${SERVICES}`);
+  } else {
+    L(`⑤ 拉起配套（kit.ps1 start ${SERVICES}）`);
+    try {
+      execFileSync('powershell', ['-ExecutionPolicy', 'Bypass', '-File', kitPs1, 'start', SERVICES],
+        { encoding: 'utf8', errors: 'replace', timeout: 240000, maxBuffer: 8 * 1024 * 1024 });
+      L(`  ✅ 已请求启动（工作台 http://127.0.0.1:8898/ ／ 自动交接看门狗随之开启）`);
+    } catch (e) {
+      const t = String(e.stdout || e.message || '').split('\n').filter(Boolean).slice(-2).join(' / ');
+      L(`  ⚠️ 拉起失败（可手动重试）：${t.slice(0, 180)}`);
+    }
+  }
+}
+
 // ── 最后：只有一行要粘 ─────────────────────────────────────────────────
 L('');
 L('='.repeat(72));
@@ -208,4 +234,5 @@ L('');
 L(`      按 ${DIR}\\00-HANDOFF.md 开工。`);
 L('');
 L('（项目级决定已写进 00-DECISIONS.md，技能/门禁/平台档都在交接单的启动协议里 —— 不用你再说）');
+L(`（图形界面：http://127.0.0.1:8898/  —— 项目列表／新建项目／一键开工／自动交接都在那里）`);
 L('='.repeat(72));

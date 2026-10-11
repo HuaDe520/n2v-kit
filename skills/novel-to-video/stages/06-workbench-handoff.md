@@ -84,3 +84,55 @@ output/<项目名>/
 
 - **每个里程碑后重建一次工作台**（书架建档完/资产库完/每集确认完/每集出片完/反馈台账更新完）；
 - 工作台是"浏览器端的眼睛"，文件系统才是真相；任何页面与文件不一致时以文件为准并重建页面。
+
+### 6.4 🆕 开项目要**拉起的配套**（`kit.ps1` 统一管理；2026-10 gen32 补写）
+
+> **为什么补这一节**：用户原话「**开项目时把看门狗等配套拉起写进技能了吗**」——
+> 当时**没写**（本册只写了怎么用工作台，没写"开项目后要起哪些常驻服务"）。这是漏项，补在这。
+
+**一条命令拉起**（默认就拉 `workbench`，它**自带自动交接看门狗**）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File <kit>\kit.ps1 start workbench
+powershell -ExecutionPolicy Bypass -File <kit>\kit.ps1 status            # 看谁在跑
+powershell -ExecutionPolicy Bypass -File <kit>\kit.ps1 stop watchdog     # 单独停看门狗
+powershell -ExecutionPolicy Bypass -File <kit>\kit.ps1 stop all          # 全停
+```
+
+**配套清单**（`kit.ps1` 的 `NAMES: workbench | workshop | comfy | watchdog | all`）：
+
+| 名称 | 端口 | 是什么 |
+|---|---|---|
+| `workbench` | **8898** | `serve-workbench.mjs` ＝ **图形界面 ＋ 自动交接看门狗**（同一进程） |
+| `workshop` | 8899 | stv 工坊 UI（需要 `STV_OUTPUT_ROOT`） |
+| `comfy` | 8188 | ComfyUI（**占 GPU，不默认拉**） |
+| `watchdog` | — | 游离看门狗（`_watchdog.mjs` / `_tNN-*-watch*`），**无自停路径** ⇒ 必须用 `kit.ps1 stop` |
+
+🔴 **两条硬规则，直接决定"能不能起来"**（`kit.ps1` 已实现，**别自己另写启动代码**）：
+
+1. **不能用 `Start-Process`**（硬规则 38）：DSH 的 shell 在 **Windows job object** 里 ⇒ `Start-Process` 起的进程会**随 DSH 一起死**。
+   必须走 WMI 逃逸（`Win32_Process.Create`）—— `kit.ps1` 就是这么做的，实测自报
+   `OK started outside the DSH job object (launcher PID …)` ＋ `READY: port 8898 is accepting connections`。
+2. **不能按关键词匹配进程**（硬规则 39 自我匹配陷阱）：调用方自己的命令行里就含那个关键词 ⇒
+   会把自己当成看门狗（2026-10-11 实测踩了一次：用 `serve-workbench` 匹配，命中的是 DSH 自己的进程）。
+   `kit.ps1` 按**入口脚本**匹配并排除 `-Command`，所以它**不会杀掉自己**。
+
+**图形界面**（＝"把输命令这件事变成点一下"）：<http://127.0.0.1:8898/>
+
+- 项目列表 ／ 🔍 搜书一键建项目 ／ **新建项目表单** ／ 每个项目的「🚀 一键开工」；
+- 接口：`GET /api/projects`｜`POST /api/new-project`｜`GET /api/sessions`｜`POST /api/auto-handoff`｜
+  `GET|POST /api/auto-config`｜`POST /api/send`｜`/confirm3/*`（反代 DSH 3080，同源内嵌确认面板）。
+- ⚠️ **GUI 建项目与命令行建项目走同一支工具**（`_new-project.mjs --existing`），两边产出一致
+  （骨架 ＋ `00-DECISIONS.md` ＋ chain 门禁）。走 GUI 时响应里的 `kitNote` 会写
+  `已建决策账本＋门禁` —— **看到这句才算建全了**。
+
+**自动交接看门狗**（就在 `workbench` 进程里）：
+
+- 配置：`<项目根>/.auto-handoff.json`（`{"enabled":true}`）；阈值
+  `N2V_CTX_LIMIT`(默认 1,000,000) × **软 24% / 硬 48%**；
+- 手动触发：`POST /api/auto-handoff {"name":"<项目名>"}` ⇒ 建/切到该项目的**新会话**并投递
+  `【自动交接】请接手 …第 N 代…`；⚠️ **不带 `name` 会 400**（否则会建出 cwd=项目根、指令里写 `undefined` 的会话）；
+- 🔴 **幂等闸门**（经验第 68 条）：可带 `expectGen` / `expectSessionId`；**过期值 ⇒ 回 `skipped`（不是抛错）且不改账**。
+  **反测判据**：拿一个过期的 `expectGen` 打一次 ⇒ 应回 `skipped` 且 `gen`/`history` 长度不变 ——
+  **2026-10-11 实测通过**（`why:"gen 已由 1 变为 2（被另一次切换抢先），本次不切换"`），
+  且新会话随后**真的开跑**（`sessionStats.turns=1, steps=4`）。

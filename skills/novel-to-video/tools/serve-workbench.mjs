@@ -643,7 +643,25 @@ async function apiNewProject(body) {
     const s = startCrawl(name, crawlMax);
     crawlStarted = !!(s && s.ok);
   }
-  return { code: 200, ok: true, name, crawlStarted, url: '/p/' + encodeURIComponent(name) + '/workbench.html' };
+  // 🔴 2026-10 gen32：**GUI 建项目也要拿到决策账本 ＋ 门禁**（与命令行那条路对齐）。
+  //    以前这里只跑 init-project.mjs ⇒ **点「新建项目」建出来的项目缺 `00-DECISIONS.md` 与 chain 门禁**，
+  //    于是"一条命令"和"点一下"产出不一致（同一件事两套实现 = 必然漂移）。
+  //    现在两边都走同一支 `_new-project.mjs --existing`（单一事实源）。
+  //    ⚠️ 传 `--services none`：本服务**就是**那个配套（GUI 建项目时它已经在跑），不必自我启动。
+  let kitNote = '';
+  try {
+    const KIT = process.env.N2V_KIT_DIR || 'D:\\dsh\\n2v-kit';
+    const mk = path.join(KIT, 'chain', '_new-project.mjs');
+    if (!fs.existsSync(mk)) kitNote = '未找到 _new-project.mjs（跳过账本/门禁）';
+    else {
+      const mkArgs = [mk, dir, '--existing', '--title', title || name,
+        '--status', String(req.status || '') === '连载' ? '连载' : '完结',
+        '--form', String(req.form || '') === '电影式' ? '电影式' : '漫剧', '--services', 'none'];
+      const mr = spawnSync(process.execPath, mkArgs, { encoding: 'utf-8', timeout: 180000 });
+      kitNote = mr.status === 0 ? '已建决策账本＋门禁' : ('部件补齐失败：' + String(mr.stderr || mr.stdout || '').slice(0, 160));
+    }
+  } catch (e) { kitNote = '部件补齐异常：' + e.message; }
+  return { code: 200, ok: true, name, crawlStarted, kitNote, url: '/p/' + encodeURIComponent(name) + '/workbench.html' };
 }
 /* ================= 就地确认（工作台内直接 ✅/❌，写回 manifest 权威状态） ================= */
 let titleCache = { at: 0, map: {}, refreshing: false };
