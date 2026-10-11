@@ -77,9 +77,18 @@ for (const [name, cfg] of Object.entries(SKILLS)) {
   }
   if (!headBad) pass(`全部 ${files.length} 册头部四件齐（标题/触发条件/取用命令/本动作门禁）`);
 
-  // ② 关键锚点存活（在「分册 ∪ 主文件」里找）
+  // ② 关键锚点存活（在「分册 ∪ 主文件 ∪ 跨技能共享件」里找）
+  //   🔴 2026-10 gen32：pool 加入**跨技能共享件** `skills/_common/AGENT-CONVENTIONS.md`。
+  //   为什么必须加：gen32 把三块横切约定（三级读法 / 不靠记性 / 省 token 硬锚点）
+  //   从两个 SKILL.md 里**逐字搬**到那个共享件（原文仍逐字留在各自 archive 与本仓 git 历史里）。
+  //   不予放宽的话，本门禁会把"**搬走**"误判成"**真丢了**" ——
+  //   而它要防的是**内容丢失**，不是**内容搬家**。判据因此从"必须在 stages ∪ SKILL.md"
+  //   改为"必须在这三处之一"。⚠️ 这只放宽**位置**，**没有**放宽"内容必须逐字存在"。
+  const COMMON = path.resolve(cfg.dir, '..', '_common', 'AGENT-CONVENTIONS.md');
+  if (!fs.existsSync(COMMON)) fail(`跨技能共享件不存在：${COMMON}（2026-10 gen32 起必须存在）`);
   const pool = files.map((f) => fs.readFileSync(path.join(stageDir, f), 'utf8')).join('\n')
-    + '\n' + fs.readFileSync(path.join(cfg.dir, 'SKILL.md'), 'utf8');
+    + '\n' + fs.readFileSync(path.join(cfg.dir, 'SKILL.md'), 'utf8')
+    + '\n' + (fs.existsSync(COMMON) ? fs.readFileSync(COMMON, 'utf8') : '');
   const missing = cfg.anchors.filter((a) => !pool.includes(a));
   if (missing.length) fail(`关键锚点缺失 ${missing.length} 个：${missing.slice(0, 12).join(' / ')}${missing.length > 12 ? ' …' : ''}`);
   else pass(`关键锚点 ${cfg.anchors.length} 个全部存活`);
@@ -89,7 +98,17 @@ for (const [name, cfg] of Object.entries(SKILLS)) {
   //      （旧的"读全"表述与新的三级读法冲突，必须替换；改写在核心维护日志里已记档）。
   //      所以那一整段按"**已被取代**"处理，不进"必须存活"清单 —— 这是**有意的变更，不是丢失**。
   //      判据：从协议标记（②-b/③-b … 🔴）到「自动要求重读）。」为止。
-  const stripProtocol = (t) => t.replace(/(②-b|③-b) 🔴[\s\S]*?自动要求重读）。/g, '【启动协议区·已在 2026-09-13 拆册时改写，见核心维护日志】');
+  //   🔴 2026-10 gen32：**终止判据加第二个分支** `三级读法全文见共享件`。
+  //      为什么必须加：gen32 把「三级读法」正文**搬进了共享件**，核心原处只留一行指针 ⇒
+  //      协议区**不再是连续文本**，旧判据（只认"自动要求重读）。"）会一路匹配到
+  //      **共享件里那一个**终止串，把中间的 ④⑤⑥ 与"一句话定位"整段**误吞**，
+  //      于是门禁报了 46 行"真丢了"（全是假阳性）。⇒ 让它同时认**新指针**为边界。
+  //      📌 教训：**改了结构就要回头检查靠"文本连续性"圈范围的判据** ——
+  //      这类判据在搬家后会静默地圈错范围（与"门禁被学会忽略"同族）。
+  //      ⚠️ 且替换**必须吃掉整行**（`^> ` 起、`[^\n]*$` 止）：否则"标记行"在原文里独占一行、
+  //      在 pool 里却嵌在行中，两边文本不同 ⇒ **门禁自己造出一行"真丢了"**
+  //      （这正是下面 stripDupPrinciples 注释里记过的同一个坑，gen32 又踩了一次）。
+  const stripProtocol = (t) => t.replace(/^> (②-b|③-b) 🔴[\s\S]*?(?:自动要求重读）。|三级读法全文见共享件)[^\n]*$/gm, '【协议区·2026-09-13 拆册时改写；2026-10 gen32 正文搬入共享件】');
   //   ⚠️ **例外 2：重复的旧版「全局原则」（2026-10-07 gen30）**。
   //     拆册后 `SKILL.md` 里同时躺着**两版**同名 `## 全局原则`，旧版引用的阶段号
   //     （「阶段 5 有执行清单」「等待窗口见阶段 8.5」「见文末」）在拆册后**已不存在**，
