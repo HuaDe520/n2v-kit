@@ -75,8 +75,12 @@ w('00-HANDOFF.md', `# ${pname} 交接单（跨对话续跑用）
 > 🚨 **新会话启动协议（必守，按序执行，别跳过）**：
 > ① 先加载技能：**\`novel-to-video\`**（本文件只是状态快照）；
 > ② 加载姊妹技能 **\`script-to-video\`**（到阶段 7 必须完整读）；
+> ②-b 加载 **\`aigc-publish\`**（**要投稿/上架/签约就得读它**：素材来源与授权链、合规四件套、
+>    平台事实的核实与存证、投稿包、提交与留痕、审核归因）——2026-10 gen32 补；
 > ③ 再读**本文件** + 三个共享库：\`output/experience/n2v-experience.md\`、
 >    \`output/experience/stv-experience.md\`、\`output/experience/user-profile.md\`；
+> ③-b 🔴 读 **\`00-DECISIONS.md\`（用户决策账本）** —— 项目级已决事项与用户原话的唯一去处，
+>    **只增不删**；ask-gate 的机读块也在里面 ⇒ **已定过的事别再问**（2026-10 gen32 补）；
 > ④ 检查 \`workbench.html\` 是否最新（重建：\`node _workbench/build-workbench.mjs .\`）；
 > ⑤ 然后按「下一步」开始。**忘了读技能 = 按记忆瞎做 = 返工。**
 

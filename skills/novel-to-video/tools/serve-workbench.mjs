@@ -514,7 +514,7 @@ async function autoSwitchProject(name, reason, dry = false, expectGen = null, ex
     }
   }
   const mainTitle = 'n2v·' + book + '·gen' + (prevGen + 1);
-  const inst = '【自动交接】请接手 novel-to-video 项目：《' + book + '》（目录 ' + ROOT_FWD + '/' + proj + '，第 ' + (prevGen + 1) + ' 代会话' + (reason ? '；原因：' + reason : '') + '）。先读 00-HANDOFF.md 与三个共享库；若交接单缺失或陈旧，先核对 project.json 与 bookshelf/raw/_index.json 实际进度再按原计划继续。原第 ' + prevGen + ' 代会话已改名 [#存档] 可回溯。';
+  const inst = '【自动交接】请接手 novel-to-video 项目：《' + book + '》（目录 ' + ROOT_FWD + '/' + proj + '，第 ' + (prevGen + 1) + ' 代会话' + (reason ? '；原因：' + reason : '') + '）。先读 00-HANDOFF.md 与三个共享库；**再读 00-DECISIONS.md（项目级已决事项与用户原话，只增不删 —— 已定过的事别再问）**；若交接单缺失或陈旧，先核对 project.json 与 bookshelf/raw/_index.json 实际进度再按原计划继续。原第 ' + prevGen + ' 代会话已改名 [#存档] 可回溯。';
   if (dry) {
     return { dry: true, wouldGen: prevGen + 1, wouldTitle: mainTitle, oldSessionId: (old && old.sessionId) || null };
   }
@@ -1025,6 +1025,11 @@ const PAGE = `<!DOCTYPE html>
     else if(p.crawled){ s+='正文已抓 '+p.crawled+(p.totalCrawl?'/'+p.totalCrawl:'')+' 章。'; }
     else { s+='正文未抓取。'; }
     s+='请加载 novel-to-video 技能，从阶段 0 开始：确认书目/授权/连载状态与风格 → 对已抓章节做速读卡建档。';
+    // 🔴 2026-10 gen32：**三条"开场"指令必须指向同一套东西**（GUI 一键开工 / 自动交接 / 命令行粘贴）。
+    //    以前这里只提"加载 novel-to-video 技能"，**没提交接单、也没提决策账本** ⇒
+    //    结果接手方会把已定过的事再问一遍（用户最烦的那件事），且要投稿时不知道还有 aigc-publish。
+    s+='先读 00-HANDOFF.md（启动协议）与 00-DECISIONS.md（项目级已决事项，别再问）；'
+      + '要投稿/上架/签约时再加载 aigc-publish 技能（素材授权链、合规四件套、平台核实、投稿包）。';
     return s;
   }
   $('#btn-gui').onclick=function(){ window.open('http://127.0.0.1:3080','_blank'); };
