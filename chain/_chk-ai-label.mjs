@@ -7,6 +7,9 @@
  *    新技术新应用制作的**非真实音视频信息时，应当以显著方式予以标识**，否则哔哩哔哩有权
  *    对相关内容和账户采取包括但不限于**增加标识、限制、封禁**等措施。」
  *    （逐字取自 `D:\dsh\research\bili\平台协议要点-2026-10.md`；原文 agreement-licence.txt）
+ *    🔴 而且 **B站社区公约给出了确切写法**（2026-10-11 抓取，`convention-sections.txt`）：
+ *       「如发布含有可能导致他人被误导的 AI生成内容时，请添加 **【含AI生成内容】**」
+ *       ⇒ 本门禁把这个确切文本列为首选标记。
  * ② **行政法规层**：《人工智能生成合成内容标识办法》**2025-09-01 施行** —— 显式 ＋ 隐式标识。
  * ⇒ 未标识的后果：平台侧增标/限流/封禁，行政侧另有处罚。
  *
@@ -37,7 +40,7 @@ const FFPROBE_CANDS = [
   'D:/dsh/ffmpeg/ffmpeg-9.0.1-essentials_build/bin/ffprobe.exe',
   'ffprobe',
 ];
-const AI_MARKERS = ['AI生成', 'AI 生成', 'AIGC', '人工智能生成', 'AI-generated'];
+const AI_MARKERS = ['含AI生成内容', 'AI生成', 'AI 生成', 'AIGC', '人工智能生成', 'AI-generated'];
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.mkv', '.webm']);
 //   并把 `_superseded/`（被取代的旧版）、`archive/`（归档版）也算"非当前交付物"排除 ——
 //   它们**故意保留旧状态**，拿它们报红等于"把历史当现状"。
@@ -129,19 +132,21 @@ if (ok.length) {
 if (bad.length && bad[0].kind === 'no-ai-tag') {
   console.log('\n❌ 这些交付视频**没有隐式 AI 标识**（平台协议 5.7 ＋ 标识办法都要求）：');
   for (const r of bad) console.log(`  · ${r.file}${r.err ? '  (ffprobe: ' + r.err + ')' : ''}`);
-  console.log('\n  补法（不重编码、只写元数据）：');
-  console.log('    ffmpeg -i in.mp4 -c copy -metadata comment="AI生成" -metadata description="本片由AI生成" out.mp4');
+  console.log('\n  补法（不重编码、只写元数据）。**B站社区公约要求的确切文本是「含AI生成内容」**：');
+  console.log('    ffmpeg -i in.mp4 -c copy -metadata comment="含AI生成内容" -metadata description="本片含AI生成内容" out.mp4');
   console.log('  ⚠️ 交付时请**用 out.mp4**；只标注在文案里**不等于**隐式标识。');
+  console.log('  📌 依据：B站社区公约「如发布含有可能导致他人被误导的 AI生成内容时，请添加【含AI生成内容】」');
+  console.log('     （2026-10-11 抓取存证 D:\\dsh\\research\\bili\\convention-sections.txt）');
 }
 
 if (!label) {
   console.log(`\n❌ 缺 ${path.basename(LABEL_FILE)}（**显式标识的登记**）${labelErr ? '：' + labelErr : ''}`);
   console.log('   最少要写清：画面上的显著标识写什么字、放哪个角、从哪版起生效、投哪些平台。示例：');
   console.log('   {');
-  console.log('     "explicit": { "enabled": true, "text": "AI生成", "corner": "upper-right", "since": "2026-10" },');
+  console.log('     "explicit": { "enabled": true, "text": "含AI生成内容", "corner": "upper-right", "since": "2026-10" },');
   console.log('     "implicit": { "metadata_fields": ["comment", "description"] },');
   console.log('     "platforms": ["bilibili"],');
-  console.log('     "note": "B站协议 5.7 要求显著方式标识；标识办法 2025-09-01 施行（显式＋隐式）"');
+  console.log('     "note": "B站社区公约要求的确切文本=【含AI生成内容】；协议 5.7 要求显著方式标识；标识办法 2025-09-01 施行（显式＋隐式）"');
   console.log('   }');
 } else {
   console.log(`\n✅ ${path.basename(LABEL_FILE)} 在位（显式标识已登记：${label?.explicit?.text || '（未写 text）'}）`);
