@@ -136,3 +136,17 @@ powershell -ExecutionPolicy Bypass -File <kit>\kit.ps1 stop all          # 全�
   **反测判据**：拿一个过期的 `expectGen` 打一次 ⇒ 应回 `skipped` 且 `gen`/`history` 长度不变 ——
   **2026-10-11 实测通过**（`why:"gen 已由 1 变为 2（被另一次切换抢先），本次不切换"`），
   且新会话随后**真的开跑**（`sessionStats.turns=1, steps=4`）。
+
+### 6.5 ⚠️ 测交接时**必须收尾**（2026-10-11 实测教训）
+
+**看门狗交接 = 真的拉起一个会话去干活**（不是"模拟"）。所以测它要按"会花钱"对待：
+
+1. **指向一个可以立刻结束的项目** —— 别拿真项目测：它会真的开始读技能、建 `rights.json`、往下干；
+2. **测完立刻停**：会话标题形如 `n2v·<书名>·gen<N>`，去 DSH 界面按停止。
+   🔴 **两条岔路都走不通，别浪费时间试**：
+   - DSH 的 RPC 面里**没有 abort / interrupt**（只有 `session/list` `session/create` `session/rename` `session/prompt`）；
+   - `/api/send` 投的 steering 指令**对长工具循环里的会话不生效**
+     （2026-10-11 实测：发出停止指令后 60 秒，steps 42→57 照涨、ctx 181k→227k）——
+     它是"**下一步**才读"，而它那一步可能很远；
+3. **成本参考**：本次测试那个会话跑到 **60 步 / 23 万 tokens 仍在跑** ⇒
+   交接测试**不是零成本的冒烟测试**，别随手打 `/api/auto-handoff`。
