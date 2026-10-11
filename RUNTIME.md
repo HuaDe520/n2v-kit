@@ -148,6 +148,23 @@ node D:\dsh\n2v-kit\sync.mjs --go --dir kit2proj --only skills --prune # 额外�
 
 > 安全用法：先 `--check --prune` 看清"多余几个"，再决定要不要 `--go ... --prune`。
 
+### 7.2 ⚠️ `sync` 会**穿透符号链接写进 git 跟踪的文件**（2026-10 gen32 实测）
+
+`%DSH_HOME%\profiles\web\node_modules\@dsh-local\n2v-kit` 是一个 **SymbolicLink**，
+指向 **`D:\dsh\n2v-kit\packages\n2v-kit`** —— 也就是**指回仓库内部**。
+
+于是 `sync.mjs --only plugins` 的 **bundle 侧目标会穿透这个链接、直接改仓里那份副本**：
+- 现象：跑完 `--go` 后 `git status` 多出一条
+  `M packages/n2v-kit/plugins/<插件>/<文件>`（实测：改 `plugins/cost-gate/rules.json` 后，
+  bundle 副本也被同步改写，**需要一并提交**）；
+- 这**不是 bug**（bundle 本来就该镜像源），但它是"**同步会污染工作区**"的现场 ⇒
+  **`--go` 之后务必 `git status` 看一眼**，把镜像副本和源**放进同一个 commit**，
+  否则会出现"源改了、镜像没提交"的历史不一致；
+- 两个路径**不是硬链接**（`fsutil file queryfileid` 显示不同 File ID）⇒ 是**两份独立文件**、
+  由 sync 维持一致 ⇒ 别手动只改一边。
+
+📌 这也解释了为什么本仓的 `plugins/` 与 `packages/n2v-kit/plugins/` 会同时出现在提交里。
+
 **反测**：`node D:\dsh\n2v-kit\_t31-sync-dirtest.mjs` —— 全在 `%TEMP%` 沙箱里对拷，**9/9 通过**才允许碰真数据。
 🔴 **纪律：改完任何"双份"文件，先 `--check`；要同步先跑反测；碰经验仓库前先备份 SHA。**
 
