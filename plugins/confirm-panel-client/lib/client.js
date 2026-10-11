@@ -148,6 +148,13 @@ window.__ModuleLoader__.load({
 			const fresh = allPending.filter((c) => !isOverdue(c, OD));
 			const pending = fresh;
 			const done = confirms.filter((c) => c.status !== "pending");
+			// 🔴 2026-10 gen32：**没在用这个技能 ⇒ 整块不显示**（用户原话：「没在用这个技能面板根本不显示」）。
+			//   旧行为：无论有没有条目，**永远**至少渲染那条标题栏（「确认面板 · 待确认 0 项 · 🟢在线 …」）
+			//   ⇒ 在无关会话里白占一行，用户看着烦。
+			//   判据＝**当前会话一条确认都没有**（pending/overdue/done 全空）⇒ 返回 null，一个字都不占。
+			//   ⚠️ 位置必须在这三个"面板自身状态"分支**之后**（缺 sessionId／加载中／加载错误——那与有没有条目无关）；
+			//   ⚠️ 轮询不受影响：条目后到 ⇒ 下一次 poll 触发重渲染，面板自己就出现了。
+			if (!confirms.length) return null;
 			const modeTxt = mode === "active" ? "🟢 在线" : (mode === "away" ? "🌙 出门" : "😴 睡觉");
 			const boxStyle = { border: C.border, borderRadius: 8, margin: "4px 0", background: C.bg, fontFamily: "inherit" };
 			const rows = [];
