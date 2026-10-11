@@ -88,7 +88,11 @@ const SKIP_DIR = /(^|[\\/])(node_modules|\.git|_archive[^\\/]*|_backup[^\\/]*|__
 //   🔴 还要排除**浏览器 profile 目录**：实测 `fanqie-login-profile` 里的扩展包
 //   （webpack 分包里的 CSS font-family 字体栈）会贡献 **70+ 条假阳性** ——
 //   它们**不是我们渲染进产物的东西**，门禁不该管。判据：路径里出现这些名字。
-const SKIP_PATH = /(login-profile|edge-cdp|-profile[\\/]|bili-js|\.agent-browser|WebStorage|blob_storage)/i;
+//   ⚠️ 同时排除 **`_fonttest/`（字体对比实验目录）**：那里的脚本**故意引用旧字体做基线对照**
+//   （`msyh.ttc` vs `NotoSansSC-VF.ttf` 并排渲一帧比可读性），把它们算成违规就是自己骗自己。
+//   ⚠️ 并排除 **`_fontswap-backup-*/`**：那是替换前的**旧版本备份**，**故意保留旧字体**
+//   （用来回滚与对比）⇒ 算成违规等于"把历史当现状"。
+const SKIP_PATH = /(login-profile|edge-cdp|-profile[\\/]|bili-js|\.agent-browser|WebStorage|blob_storage|[\\/]_fonttest[\\/]|[\\/]_fontswap-backup)/i;
 const SKIP_FILE = /(\.min\.js$|^npd\.|^chunk|^vendor|tokenizer\.json$|vocab\.json$|package-lock\.json$|\.map$)/i;
 //   ⚠️ **豁免门禁自己**：它的头注释里**逐字引用了** `msyh.ttc` 作为反例
 //   （本仓的规矩是判据写在头注释里），不豁免就会**每次自报一处假阳性**。

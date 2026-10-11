@@ -72,6 +72,12 @@
      3.8 KB  _stop-watchers.ps1
      0.0 KB  _watchdog.mjs
 
+## fonts（环境级，2026-10 gen32）
+# 全库渲染脚本已统一指向 D:\dsh\fonts\*.ttf（OFL 免费商用），替换掉系统字体（方正/中易版权）。
+# ⚠️ Windows 只有**可变字体**，而 NotoSansSC-VF 的**默认实例是 Thin**（旧字重的 44%）
+#   ⇒ 必须先生成静态实例；换机器 / 字体丢了就跑这个脚本重建。
+     4.1 KB  _mk-fonts.py
+
 ## workbench
     13.0 KB  _workbench/build-workbench.mjs
      1.1 KB  _workbench/verify-workbench.mjs

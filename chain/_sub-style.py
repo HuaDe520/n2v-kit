@@ -134,7 +134,7 @@ cw, ch = int(W * sc), int(H * sc)
 canvas = Image.new("RGB", (cw, (ch + 32) * len(outs) + 12), (250, 249, 246))
 dr = ImageDraw.Draw(canvas)
 try:
-    f = ImageFont.truetype(r"C:\Windows\Fonts\msyh.ttc", 22)
+    f = ImageFont.truetype(r"D:\dsh\fonts\NotoSansSC-Regular.ttf", 22)
 except Exception:
     f = ImageFont.load_default()
 y = 6

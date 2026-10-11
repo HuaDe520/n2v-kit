@@ -12,7 +12,7 @@ r"""_mk-hud.py —— 生成「模拟中」HUD 标注图（零 GPU）
 产物：`frames/ep01/HUD-badge.png`（168×56 @2x 超采样＝336×112 → 缩回，抗锯齿）
   暗底衬条 + 古铜金描边 + 黑体金字「模拟中」，与模拟器资产卡的主色（古铜金）一致。
   ⚠️ 为什么不做进 ffmpeg 的 drawtext：滤镜串里要转义 Windows 字体路径
-  （`C\:/Windows/Fonts/...`），是全项目最容易**静默失败**的一处；
+  （`D\:/dsh/fonts/...`），是全项目最容易**静默失败**的一处；
   出成 PNG 再 overlay，沿用"图叠图"这条已验证的路子（与小窗同款）。
 
 用法: & 'C:\Python314\python.exe' -X utf8 _mk-hud.py [输出剧集目录名，默认 ep01]
@@ -35,9 +35,9 @@ DARK = (22, 17, 8)
 
 # 黑体优先；逐级回退，任何一个存在即可（msyhbd=雅黑粗体 观感最像"系统 UI"）
 CANDIDATES = [
-    "C:/Windows/Fonts/msyhbd.ttc",
-    "C:/Windows/Fonts/msyh.ttc",
-    "C:/Windows/Fonts/simhei.ttf",
+    "D:/dsh/fonts/NotoSansSC-Bold.ttf",
+    "D:/dsh/fonts/NotoSansSC-Regular.ttf",
+    "D:/dsh/fonts/NotoSansSC-Medium.ttf",
 ]
 
 

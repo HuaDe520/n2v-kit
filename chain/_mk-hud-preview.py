@@ -38,7 +38,7 @@ W, H = TW * 2, (TH + LAB) * rows
 sheet = Image.new("RGB", (W, H), (18, 18, 20))
 d = ImageDraw.Draw(sheet)
 try:
-    font = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 22)
+    font = ImageFont.truetype("D:/dsh/fonts/NotoSansSC-Regular.ttf", 22)
 except Exception:
     font = ImageFont.load_default()
 
