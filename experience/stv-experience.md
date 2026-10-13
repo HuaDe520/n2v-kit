@@ -35,6 +35,7 @@
 | 提交 H3 视频任务（含重渲/批量/插队） | `by-scene/h3-video.md` | `node _exp-for.mjs h3-video` |
 | 提交出图任务（首帧/定妆/场景/界面） | `by-scene/anima-image.md` | `node _exp-for.mjs anima-image` |
 | 改拼装脚本 / 字幕 / 混音 / 画中画 | `by-scene/ffmpeg-assemble.md` | `node _exp-for.mjs ffmpeg-assemble` |
+| **要写/改改写稿 / 要从原文直接进分镜之前** | `by-scene/script-adapt.md` | `node _exp-for.mjs script-adapt` |
 | 手写批次 JSON / 加字段开关 / 写脚本 / 动路径 | `by-scene/handwritten-data.md` | `node _exp-for.mjs handwritten-data` |
 | 写 `.cmd`/`.ps1`/`.mjs` / 传路径 / 跨进程传参 | `by-scene/encoding-paths.md` | `node _exp-for.mjs encoding-paths` |
 | 提交 GPU 任务前 / 开第二个会话同时干活 | `by-scene/gpu-coordination.md` | `node _exp-for.mjs gpu-coordination` |
