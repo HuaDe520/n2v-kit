@@ -83,16 +83,20 @@ const findKitRoot = () => {
 const KITQ = findKitRoot();
 const KIT_ROOT = KITQ.root;
 // 判据分层（本仓纪律：**假红与假绿同样有害**，元规则 4）：
-//   · **在仓内跑**（本脚本自己的地盘）⇒ 找不到副本 = **硬红**（那是真的坏了）；
-//   · **在项目/部署侧跑** ⇒ 找不到仓是**环境事实**（项目与仓相隔 `D:\dsh` 两级）⇒ 只报"未测"，不硬红。
-const RUNS_IN_KIT = path.resolve(ROOT) === path.resolve(KIT_ROOT || '') || String(ROOT).startsWith(String(KIT_ROOT || '\u0000'));
+//   「找不到 kit 仓根」这件事，在本脚本的两种宿主里含义不同 ——
+//   · **仓内 `kit/chain/`**：链就长在仓里 ⇒ 找不到副本 = **真坏事** ⇒ 硬红；
+//   · **项目侧的 `chain/`**（由 `sync.mjs` 铺下来）：项目与仓相隔 `D:\dsh` 两级、结构上就上溯不到
+//     ⇒ **环境事实** ⇒ 只报"⏭ 未测"并给出"到仓内跑"的命令，**不硬红**（否则就是造新假红）。
+//   ⚠️ 第一版这里写成 `path.resolve(KIT_ROOT || '')` —— `path.resolve('')` 会解析成 **cwd**，
+//     于是在项目里跑时被误判成"仓内"、报了假红（反测当场抓到）。⇒ 必须用**明确的宿主标记**，不要靠路径算术。
+const HOST_IN_KIT = fs.existsSync(path.join(ROOT, 'MANIFEST.txt')) && fs.existsSync(path.join(ROOT, '_lib'));
 if (KIT_ROOT) {
   RULE_COPIES.push(path.join(KIT_ROOT, 'plugins', 'cost-gate', 'rules.json'));
   RULE_COPIES.push(path.join(KIT_ROOT, 'packages', 'n2v-kit', 'plugins', 'cost-gate', 'rules.json'));
-} else if (RUNS_IN_KIT) {
-  bad('同族副本一致性可比对', `本脚本在仓内跑却找不到仓根（已试 ${KITQ.tried.slice(0, 3).join(' ; ')} …）⇒ 仓结构坏了`);
+} else if (HOST_IN_KIT) {
+  bad('同族副本一致性可比对', `本脚本在仓内跑（${ROOT}）却找不到仓根（已试 ${KITQ.tried.slice(0, 3).join(' ; ')} …）⇒ 仓结构坏了`);
 } else {
-  say(`  ⏭ 同族副本一致性：**未测**（从 ${ROOT} 找不到 kit 仓根 —— 项目侧与仓相隔较远，属环境事实）`);
+  say(`  ⏭ 同族副本一致性：**未测**（${ROOT} 是项目侧宿主，上溯不到仓根 —— 属环境事实，不是失败）`);
   say(`     要测请到仓内跑：\`cd D:/dsh/n2v-kit/chain && node _chk-gate-rules.mjs\`，或设 env N2V_KIT_DIR=<仓根>`);
 }
 {
