@@ -45,6 +45,75 @@ say(`\n=== 门控规则数据门禁 · ${RULES} ===`);
 say(describeDir(R));
 say(`  · 事实源 sha256=${String(RULES_FACTS.sha256).slice(0, 12)} mtime=${RULES_FACTS.mtime} size=${RULES_FACTS.size}`);
 
+/**
+ * ── ⓪ 🔴 2026-10 gen33（P0-4）：**同族副本一致性**（本条治的是一类假绿）
+ *
+ * ## 病（审计实测）
+ * 全库有 **3 份** `cost-gate/rules.json`：① live（正在被插件读的那份，`_resolve-plugin-dir` 解析出来的）
+ * ② `kit/plugins/cost-gate/rules.json` ③ `kit/packages/n2v-kit/plugins/cost-gate/rules.json`。
+ * 本脚本**只校验 ①**（这是 gen30 修对的部分），**从不比对三者是否同源** ⇒
+ * 实测 ① 比 ②③ 多一条 `exp:script-adapt` 映射（54,371 B vs 50,735 B）而门禁照绿：
+ * **谁从 ②③ 拷回去，就会把 live 上的修复覆盖掉**，而且没有任何东西会报错。
+ * 这与 `sync.mjs` 记的那次事故同源（"同一套东西存在两份 ⇒ 改动静默失效"）。
+ *
+ * ⚠️ 判据只做"**逐字节相同**"，**不说哪边对**：方向要人判（本仓纪律：`"哪边新" ≠ "哪边对"`，
+ *   同步器默认只报不改）。要同步就显式跑 `sync.mjs --go --dir <方向> --only plugins`。
+ */
+const RULE_COPIES = [];
+/**
+ * kit 仓根（含 `plugins/cost-gate/rules.json` 与 `skills/` 的那一级）。
+ * 🔴 **不能按脚本位置猜**：本脚本同时存在于仓内 `chain/` 与项目根（由 `sync.mjs` 铺下来），
+ *   从项目里跑时 `ROOT/..` 是**项目目录**，`plugins/` 根本不在那儿 ⇒
+ *   第一版就是"路径不存在 ⇒ 跳过 ⇒ 报绿"（反测当场抓到，属本仓最贵的一类假绿）。
+ * 顺序：env `N2V_KIT_DIR`（沿用 `sync.mjs` 的 `N2V_KIT_DIR` 约定）→ 从 ROOT 上溯找标记 → 找不到就**明说测不到**。
+ */
+const findKitRoot = () => {
+  const marks = ['kit.ps1', 'sync.mjs', path.join('plugins', 'cost-gate', 'rules.json'), 'experience'];
+  const tried = [];
+  const cands = [];
+  if (process.env.N2V_KIT_DIR) cands.push(path.resolve(process.env.N2V_KIT_DIR));
+  let d = ROOT;
+  for (let i = 0; i < 8; i++) { cands.push(d); const up = path.dirname(d); if (up === d) break; d = up }
+  for (const c of cands) {
+    tried.push(c);
+    if (marks.every((m) => fs.existsSync(path.join(c, m)))) return { root: c, tried };
+  }
+  return { root: null, tried };
+};
+const KITQ = findKitRoot();
+const KIT_ROOT = KITQ.root;
+// 判据分层（本仓纪律：**假红与假绿同样有害**，元规则 4）：
+//   · **在仓内跑**（本脚本自己的地盘）⇒ 找不到副本 = **硬红**（那是真的坏了）；
+//   · **在项目/部署侧跑** ⇒ 找不到仓是**环境事实**（项目与仓相隔 `D:\dsh` 两级）⇒ 只报"未测"，不硬红。
+const RUNS_IN_KIT = path.resolve(ROOT) === path.resolve(KIT_ROOT || '') || String(ROOT).startsWith(String(KIT_ROOT || '\u0000'));
+if (KIT_ROOT) {
+  RULE_COPIES.push(path.join(KIT_ROOT, 'plugins', 'cost-gate', 'rules.json'));
+  RULE_COPIES.push(path.join(KIT_ROOT, 'packages', 'n2v-kit', 'plugins', 'cost-gate', 'rules.json'));
+} else if (RUNS_IN_KIT) {
+  bad('同族副本一致性可比对', `本脚本在仓内跑却找不到仓根（已试 ${KITQ.tried.slice(0, 3).join(' ; ')} …）⇒ 仓结构坏了`);
+} else {
+  say(`  ⏭ 同族副本一致性：**未测**（从 ${ROOT} 找不到 kit 仓根 —— 项目侧与仓相隔较远，属环境事实）`);
+  say(`     要测请到仓内跑：\`cd D:/dsh/n2v-kit/chain && node _chk-gate-rules.mjs\`，或设 env N2V_KIT_DIR=<仓根>`);
+}
+{
+  const mine = String(RULES_FACTS.sha256);
+  let compared = 0;
+  for (const copy of RULE_COPIES) {
+    if (path.resolve(copy) === path.resolve(RULES)) continue;   // 正好就是事实源那份
+    if (!fs.existsSync(copy)) {
+      bad(`副本存在 · ${path.relative(KIT_ROOT || ROOT, copy)}`, '声明要比对但文件不存在 ⇒ 不许静默跳过（判据取不到事实就是错）');
+      continue;
+    }
+    const f = fileFacts(copy);
+    compared++;
+    if (String(f.sha256) === mine) ok(`副本与事实源逐字节相同 · ${path.relative(KIT_ROOT, copy)}（${f.size} B）`);
+    else bad(`副本与事实源**不同源** · ${path.relative(KIT_ROOT, copy)}`,
+      `事实源 ${mine.slice(0, 12)}/${RULES_FACTS.size} B ≠ 副本 ${String(f.sha256).slice(0, 12)}/${f.size} B`
+      + ' ⇒ 谁把它拷回 live 就会覆盖掉事实源上的改动（本仓有过同族事故）');
+  }
+  if (compared) say(`  · 已比对 ${compared} 份同族副本（kit 根 ${KIT_ROOT}；逐字节，方向需人判，本门禁只报不改）`);
+}
+
 let doc;
 try {
   doc = JSON.parse(fs.readFileSync(RULES, 'utf8').replace(/^\uFEFF/, ''));
