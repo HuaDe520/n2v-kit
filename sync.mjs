@@ -30,6 +30,7 @@
  * 环境变量：N2V_KIT_DIR / N2V_SKILLS_DIR / N2V_EXP_DIR
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -308,7 +309,13 @@ for (const t of targets) {
   if (failed) { drift = 999; break }
 }
 if (JSON_OUT) {
-  fs.writeFileSync(path.join(KIT, '_sync-report.json'), JSON.stringify({ at: new Date().toISOString(), report }, null, 1), 'utf8');
+  // 🔴 2026-10 gen33：报告**不再写进仓根**（原来写 `KIT/_sync-report.json`）。
+  //   它每次跑都变 ⇒ 是**运行时产物**，不是源：① 污染 `git status`（每次同步都多一个 ?? 项）；
+  //   ② 会被 `--only chain`/`kit2proj` 当成"仓里的文件"往项目里铺，属于白拿噪声换真实内容。
+  //   现改为：默认写**系统临时目录**；要固定位置就设 env `N2V_SYNC_REPORT=<路径>`。
+  const out = process.env.N2V_SYNC_REPORT || path.join(os.tmpdir(), 'n2v-sync-report.json');
+  fs.writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), report }, null, 1), 'utf8');
+  console.log(`（JSON 报告已写 ${out}）`);
 }
 console.log(drift === 0 ? '\n✅ 三处部署一致' : `\n${GO ? '（本轮同步后仍有未处理项，重跑 --check 复核）' : '❌ 有 ' + drift + ' 处漂移 —— 用 --go --dir <kit2proj|proj2kit> 处理，并先看清哪边新'}`);
 process.exit(drift === 0 ? 0 : 1);
