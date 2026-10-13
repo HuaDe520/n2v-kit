@@ -97,7 +97,19 @@ function Get-EntryTokens {
     if (-not $CommandLine) { return $out }
     foreach ($tok in ($CommandLine -split '\s+')) {
         $t = $tok.Replace('"', '').Replace("'", '')
-        if ($t -match '(^|[\\/])_[^\\/]+\.(mjs|ps1|js|cmd)$') { $out += $t }
+        # Two kinds of entry scripts:
+        #   1) private/temporary scripts -- file name STARTS WITH '_' (_watchdog.mjs, _t99-night-watch.mjs, ...)
+        #   2) long-running SERVICE scripts -- no underscore, but a FIXED name (serve-workbench.mjs / serve-workshop.mjs)
+        # FIX 2026-10-12 (found while acting on the user's request that "the watchdog must be stoppable"):
+        #   the original regex only accepted kind 1, but the workbench service is named
+        #   'serve-workbench.mjs' (no underscore) => it NEVER matched => status showed
+        #   'workbench 8898 ... UP  33764 (port owner is NOT the expected entry script)'
+        #   and 'kit stop workbench' could NOT stop it (the port kept serving; verified).
+        # WARNING: do NOT drop the underscore requirement entirely -- that would make any agent
+        #   shell whose command line merely MENTIONS a .mjs count as a service (the self-kill
+        #   trap documented at Test-HarnessProcess below). Only the fixed service names are added.
+        if ($t -match '(^|[\\/])_[^\\/]+\.(mjs|ps1|js|cmd)$' -or
+            $t -match '(^|[\\/])(serve-workbench|serve-workshop|serve-launcher|stv-server)\.mjs$') { $out += $t }
     }
     return $out
 }
