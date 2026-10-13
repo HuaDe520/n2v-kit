@@ -31,6 +31,26 @@ const list = fs.existsSync(SCENE)
   ? fs.readdirSync(SCENE).filter((f) => f.endsWith('.md')).map((f) => f.replace(/\.md$/, ''))
   : [];
 
+/**
+ * 🔴 2026-10 统一（P0-1）：规则号有两种写法，**必须都认**。
+ *   ① 列表式：`34. **…`
+ *   ② 标题式：`## 128. **…`   ← 后期追加的规则多为这一种
+ * 本文件原来只认 ①（`^\d{1,3}\.\s`）⇒ 标题式条目**完全不可见**：--scan 报
+ * 「覆盖 106 条｜缺失 0」而真实去重号是 166、最大号 168（**少报 60 条**，且 5 处真撞号一处没报）。
+ * 同族：`_chk-exp-rules.mjs` 的 R1/R1b 与 `MAINTENANCE.md` §3.5 的取号命令，
+ * **三处必须同时认两种形态**，否则「按最大号 +1 取号」必然撞号（2026-10-13 第二次撞号即此因）。
+ *
+ * ⚠️ **另一种假阳性也要防**（本条是建门禁时按"已知坏样本反测"补的）：
+ *   正文里的**缩进编号子项**（`   1. **时长判据只容正向**…`）形态与规则条首一模一样。
+ *   若允许行首空白，`ffmpeg-assemble:237` / `gpu-coordination:50` / `handwritten-data:70`
+ *   这些子项会被当成"规则 1/2/3/4 的定义"，与 `h3-video:14` 的真规则 1 撞号 ⇒ **4 处假红**。
+ *   ⇒ 判据收紧为**列 0**：真规则在实测 16 册里**全部从第 0 列开始**，子项一定带缩进。
+ */
+const RE_RULE = /(?:^|\n)(?:#{1,4} )?(\d{1,3})\.\s/g;
+
+/** 取一段文本里的全部规则号（两种形态都算，仅列 0 —— 见上面为什么不要允许缩进） */
+const ruleNums = (t) => [...t.matchAll(RE_RULE)].map((m) => Number(m[1]));
+
 if (!key && !SCAN) {
   console.log('\n=== 按动作取经验（_exp-for.mjs）===');
   console.log('用法：node _exp-for.mjs <场景>  ｜ 加 --gates 只打门禁 ｜ --scan 自检\n');
@@ -38,7 +58,7 @@ if (!key && !SCAN) {
   for (const k of list) {
     const t = fs.readFileSync(path.join(SCENE, k + '.md'), 'utf8');
     const when = (t.match(/🚩 什么时候\*\*?必须\*\*?读我：(.+)/) || [])[1] || '';
-    const n = (t.match(/^\d{1,3}\.\s/gm) || []).length;
+    const n = ruleNums(t).length;
     console.log(`  ${k.padEnd(20)} ${String(n).padStart(2)} 条   ${when.slice(0, 60)}`);
   }
   console.log('\n提示：分册头部都写了"什么时候必须读我"；跑具体场景会连**门禁命令**一起打印。');
@@ -48,11 +68,16 @@ if (!key && !SCAN) {
 if (SCAN) {
   console.log('\n=== 分册自检（含维护规则 §6/§7 要求的头部要素）===');
   const allRules = new Set();
+  const owner = new Map();     // 规则号 → Set(册名)，用于撞号检测
   let bad = 0;
   for (const k of list) {
     const t = fs.readFileSync(path.join(SCENE, k + '.md'), 'utf8');
-    const ns = [...t.matchAll(/^(\d{1,3})\.\s/gm)].map((m) => Number(m[1]));
-    ns.forEach((n) => allRules.add(n));
+    const ns = ruleNums(t);
+    ns.forEach((n) => {
+      allRules.add(n);
+      if (!owner.has(n)) owner.set(n, new Set());
+      owner.get(n).add(k);
+    });
     const hasWhen = /🚩 什么时候/.test(t);
     const hasGates = /本场景相关门禁|什么时候读我|参考分册/.test(t) || k.startsWith('_');
     if (!hasWhen || !hasGates) { bad++; console.log(`  ❌ ${k}：${!hasWhen ? '缺"什么时候读我"' : ''}${!hasGates ? ' 缺"相关门禁"' : ''}`); }
@@ -62,6 +87,19 @@ if (SCAN) {
   for (let i = 1; i <= 92; i++) if (i !== 57) expect.push(i);
   const miss = expect.filter((n) => !allRules.has(n));
   console.log(`\n规则号覆盖：${allRules.size} 条 ｜ 缺失 ${miss.length} 条${miss.length ? '：' + miss.join(', ') : ''}`);
+
+  // 🔴 撞号检测（2026-10 新增）：以前**没有任何工具查这个**，而规则号是引用主键 ——
+  //    撞号 ⇒ 写「同族：经验 137」时指到别人的规则，且不会有任何报错。
+  const MAX = allRules.size ? Math.max(...allRules) : 0;
+  const dup = [...owner.entries()].filter(([, s]) => s.size > 1).sort((a, b) => a[0] - b[0]);
+  if (dup.length) {
+    bad++;
+    console.log(`\n❌ 跨册撞号 ${dup.length} 处（同一号在多册被定义 ⇒ 按号取规则会取到别人）：`);
+    for (const [n, s] of dup) console.log(`   号 ${n} → ${[...s].join(' + ')}`);
+    console.log('   ⇒ 按 MAINTENANCE.md §3.5「谁后写谁让号」处理；取号必须认两种写法（本文件已修）。');
+  } else {
+    console.log(`✅ 无跨册撞号（全库最大号 ${MAX}，取号应从 ${MAX + 1} 起）`);
+  }
 
   // 维护规则 §1/§7：预算与"维护规则文件在位"（把规范本身也变成机检项）
   const readLines = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8').split('\n').length - 1 : -1);
