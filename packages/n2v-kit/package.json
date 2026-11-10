@@ -1,7 +1,7 @@
 {
   "name": "@dsh-local/n2v-kit",
-  "version": "0.1.0",
-  "description": "novel-to-video 工具链的配套插件集合（确认面板 / 省 token 门控 / 问询门控）。原先以\"手工丢进 node_modules\"的方式安装，本包把它规范化成一个可安装、可版本管理、可启用禁用的 DSH bundle。",
+  "version": "0.2.0",
+  "description": "novel-to-video 工具链配套插件总包：确认面板 / 省 token 门控 / 问询门控 / 工具管理器 + 技能宫殿。所有 n2v 行收在这一个 bundle 里，运行开关在插件面板内。",
   "type": "module",
   "main": "./lib/index.js",
   "exports": {
@@ -23,6 +23,9 @@
     },
     "./plugins/confirm-panel-client/lib/client.js": {
       "default": "./plugins/confirm-panel-client/lib/client.js"
+    },
+    "./plugins/user-quotes/index.js": {
+      "default": "./plugins/user-quotes/index.js"
     }
   },
   "dsh": {
@@ -39,7 +42,7 @@
   "dshhub": {
     "schemaVersion": 1,
     "displayName": "n2v-kit",
-    "summary": "novel-to-video 的配套插件：确认面板（host+client）、省 token 门控、问询门控。",
+    "summary": "novel-to-video 的配套插件总包：确认面板（host+client）、省 token 门控、问询门控、工具管理器 + 技能宫殿。",
     "categories": [
       "工具链",
       "门控",

@@ -1,0 +1,28 @@
+{
+  "name": "@dsh-local/user-quotes",
+  "version": "0.1.0",
+  "description": "项目级「用户历代原话」台账：逐字采集、作用域归并、口径卡与 sealed（独立评估）分层可见",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./index.js": "./index.js",
+    "./cli.mjs": "./cli.mjs",
+    "./core.mjs": "./core.mjs",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "compatibility": {
+      "dsh": ">=0.2.0-rc.1"
+    }
+  },
+  "files": [
+    "index.js",
+    "core.mjs",
+    "cli.mjs",
+    "inject.mjs",
+    "_chk-quotes.mjs",
+    "README.md"
+  ],
+  "license": "MIT"
+}

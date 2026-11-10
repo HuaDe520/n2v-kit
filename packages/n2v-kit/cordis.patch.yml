@@ -1,14 +1,20 @@
-# n2v-kit bundle 层：把 4 个配套插件挂上来。
-# ⚠️ 与原 profile patch 的挂载完全对应（id 一致）—— 从 profile patch 切到这里时，
-#    **必须同时把 profile patch 里那 4 行删掉**，否则会双挂。切换步骤见 SWITCH.md。
-# ⚠️ 保持"文件级路径"（.../gate-v5.js）而不是包根：本 profile 热重组不重新 import 同一路径
-#    （ESM 按 URL 缓存）⇒ 改代码要重启；指向新文件名则当场生效。改门控代码请改 gate-vN.js。
+# n2v-kit bundle 层：一个 bundle 挂全部配套插件（6 行）。
+# 行指向 profile 里的本地镜像，避开 realpath 解析坑；bundle 本身只做分组/总开关。
+# ⚠️ 保持"文件级路径"而不是包根：本 profile 热重组不重新 import 同一路径
+#    （ESM 按 URL 缓存）⇒ 改代码要重启；指向新文件名则当场生效。
 - insert:
     - id: ask-gate
-      name: '@dsh-local/n2v-kit/plugins/ask-gate/gate-v1.js'   # 问询门控：向用户提问前拦一次
+      name: '@dsh-local/ask-gate/gate-v2.js'   # 问询门控：向用户提问前拦一次
     - id: cost-gate
-      name: '@dsh-local/n2v-kit/plugins/cost-gate/gate-v5.js'   # 省 token 门控：一道插件五道门（dispatch/context/pitfall/branch/tpl）
+      name: '@dsh-local/cost-gate/gate-v6.js'   # 省 token 门控：一道插件五道门
     - id: confirm-panel-host
-      name: '@dsh-local/n2v-kit/plugins/confirm-panel/index.js'   # 确认面板静态 host（confirm_submit 工具 + /confirm3 API）
+      name: '@dsh-local/confirm-panel/index-v22.js'   # 确认面板静态 host（confirm_submit 工具 + /confirm3 API）
     - id: confirm-panel-client
-      name: '@dsh-local/n2v-kit/plugins/confirm-panel-client/lib/index.js'   # 确认面板静态客户端（composer 小面板）
+      name: '@dsh-local/confirm-panel-client'   # 确认面板静态客户端（composer 小面板）
+    - id: n2v-tools-ui
+      name: '@local/n2v-tools-ui'   # 工具管理器 + 技能宫殿（原生 UI，开关在面板内）
+    - id: n2v-tools
+      name: '@dsh-local/n2v-tools/index-v16.js'   # agent 原生工具：服务/看门狗/同步/开关/跨代投递/换代/上下文/GPU/门禁/专家桥 + POST /n2v/manager/ensure（管理器自动拉起，2026-10-25）
+
+    - id: user-quotes
+      name: '@dsh-local/n2v-kit/plugins/user-quotes/index.js'   # 项目级用户历代原话台账：agent 只读 open；sealed 在 %DSH_HOME%；新行需重启生效
