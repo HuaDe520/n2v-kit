@@ -21,6 +21,7 @@
     "core.mjs",
     "cli.mjs",
     "inject.mjs",
+    "ui.mjs",
     "profiles.mjs",
     "_chk-quotes.mjs",
     "selftest.mjs",

@@ -15,6 +15,7 @@ import {
   addEntries, queryOpen, readOpen, readSealed, canonOf, statsOf, digestOf, promoteConclusion, projectPaths,
 } from './core.mjs'
 import { writeAgentsBlock, readAgentsBlock, buildBlock } from './inject.mjs'
+import { loadUiState, saveUiState, toggleEnabled, panelModel, UI_DEFAULTS } from './ui.mjs'
 import { PROFILES, detectProfile } from './profiles.mjs'
 import { scopesOf } from './core.mjs'
 
@@ -109,6 +110,24 @@ try {
   assert(detectProfile('D:\\dsh\\other').id === 'generic', '路径判定 generic')
 } catch (e) {
   bad('分类层异常：' + String(e.message).slice(0, 160))
+}
+
+/* 6.6 面板状态持久化（治「开关重开就没了」） */
+try {
+  const a = loadUiState()
+  assert(a.enabled === UI_DEFAULTS.enabled, 'UI 状态缺省可用')
+  saveUiState({ tab: 'review', showSealed: true })
+  const b = loadUiState()
+  assert(b.tab === 'review' && b.showSealed === true, 'UI 状态写盘后可读回')
+  const off = toggleEnabled()
+  assert(off.enabled === !a.enabled, '总开关一次点击翻转并落盘')
+  saveUiState({ tab: '不存在的页' })
+  assert(loadUiState().tab === 'canon', '非法页签被拒绝并回落')
+  const m = panelModel(projectDir)
+  assert(m.sidebar.id === 'user-quotes' && m.tabs.includes('super'), '面板模型带侧栏入口与 super 页')
+  saveUiState({ enabled: true, tab: 'canon', showSealed: false })
+} catch (e) {
+  bad('UI 状态异常：' + String(e.message).slice(0, 160))
 }
 
 /* 7. 回填在真实项目上只读验证 */
