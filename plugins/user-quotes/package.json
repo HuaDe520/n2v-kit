@@ -21,7 +21,9 @@
     "core.mjs",
     "cli.mjs",
     "inject.mjs",
+    "profiles.mjs",
     "_chk-quotes.mjs",
+    "selftest.mjs",
     "README.md"
   ],
   "license": "MIT"
