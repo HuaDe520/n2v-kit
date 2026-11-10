@@ -1,0 +1,7 @@
+# user-quotes bundle 层：一行挂两端
+#   行名用包根 @dsh-local/user-quotes ⇒ 走 DSH 的 profile 解析表（install_bundle 登记），
+#   而不是手写 cordis.patch.yml 里的裸名（未登记的名字会被静默跳过，现象是路由 404 且无报错）。
+#   包根同时命中 package.json 的 "."（host index.js）与 "./client"（Web 面板）。
+- insert:
+    - id: user-quotes
+      name: '@dsh-local/user-quotes'

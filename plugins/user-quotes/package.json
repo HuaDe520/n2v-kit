@@ -24,6 +24,9 @@
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-sidebar"
       ]
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
     }
   },
   "files": [
@@ -37,7 +40,8 @@
     "profiles.mjs",
     "_chk-quotes.mjs",
     "selftest.mjs",
-    "README.md"
+    "README.md",
+    "cordis.patch.yml"
   ],
   "license": "MIT"
 }
