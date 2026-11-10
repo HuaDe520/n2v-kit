@@ -14,6 +14,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { queryOpen, statsOf, backfill, canonOf, reviewOf } from './core.mjs'
 import { writeAgentsBlock } from './inject.mjs'
 import { profileOf } from './profiles.mjs'
+import { handleGet, handlePost } from './api.mjs'
 
 const N2V_PROJECTS = process.env.N2V_PROJECTS_DIR || 'D:\\dsh\\n2v-projects'
 
@@ -84,6 +85,43 @@ export default {
         return { ok: true, out: lines.join('\n') + `\n\n-- 命中 ${r.total}，返回 ${r.items.length}${r.nextCursor ? `，游标 ${r.nextCursor}` : ''}；sealed ${r.sealedCount} 条不可见`, count: r.items.length }
       },
     }))
-    return () => { try { d && d() } catch { /* ignore */ } }
+
+    /* ---- 面板 HTTP：GET /user-quotes?op=state|data，POST /user-quotes {act} ---- */
+    const offs = []
+    try {
+      const web = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
+      if (web && typeof web.register === 'function') {
+        offs.push(web.register({
+          kind: 'exact',
+          path: '/user-quotes',
+          handler: async (req, res) => {
+            const send = (code, obj) => {
+              try {
+                res.statusCode = code
+                res.setHeader('content-type', 'application/json; charset=utf-8')
+                res.setHeader('cache-control', 'no-store')
+                res.end(JSON.stringify(obj))
+              } catch { /* client gone */ }
+            }
+            try {
+              const fallback = resolveProject(null)
+              if ((req.method || 'GET') === 'GET') {
+                const r = handleGet(req.url || '/user-quotes', fallback)
+                return send(r.code, r.body)
+              }
+              let raw = ''
+              for await (const chunk of req) { raw += chunk; if (raw.length > 400000) break }
+              let body = {}
+              try { body = JSON.parse(raw || '{}') || {} } catch { body = {} }
+              const r = handlePost(body, fallback)
+              return send(r.code, r.body)
+            } catch (e) {
+              return send(500, { ok: false, error: String((e && e.message) || e) })
+            }
+          },
+        }))
+      }
+    } catch (e) { console.warn('[user-quotes] 面板路由挂载失败：', e && e.message) }
+    return () => { try { d && d() } catch { /* ignore */ } for (const off of offs) { try { off && off() } catch { /* ignore */ } } }
   },
 }

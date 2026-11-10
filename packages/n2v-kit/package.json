@@ -26,6 +26,12 @@
     },
     "./plugins/user-quotes/index.js": {
       "default": "./plugins/user-quotes/index.js"
+    },
+    "./plugins/user-quotes/client": {
+      "default": "./plugins/user-quotes/client.js"
+    },
+    "./plugins/user-quotes/api.mjs": {
+      "default": "./plugins/user-quotes/api.mjs"
     }
   },
   "dsh": {

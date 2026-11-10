@@ -9,18 +9,30 @@
     "./index.js": "./index.js",
     "./cli.mjs": "./cli.mjs",
     "./core.mjs": "./core.mjs",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./client": "./client.js",
+    "./api.mjs": "./api.mjs"
   },
   "dsh": {
     "compatibility": {
       "dsh": ">=0.2.0-rc.1"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
     }
   },
   "files": [
     "index.js",
+    "client.js",
     "core.mjs",
     "cli.mjs",
     "inject.mjs",
+    "api.mjs",
     "ui.mjs",
     "profiles.mjs",
     "_chk-quotes.mjs",

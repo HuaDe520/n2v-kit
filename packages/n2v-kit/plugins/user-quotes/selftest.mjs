@@ -16,6 +16,7 @@ import {
 } from './core.mjs'
 import { writeAgentsBlock, readAgentsBlock, buildBlock } from './inject.mjs'
 import { loadUiState, saveUiState, toggleEnabled, panelModel, UI_DEFAULTS } from './ui.mjs'
+import { handleGet, handlePost } from './api.mjs'
 import { PROFILES, detectProfile } from './profiles.mjs'
 import { scopesOf } from './core.mjs'
 
@@ -128,6 +129,30 @@ try {
   saveUiState({ enabled: true, tab: 'canon', showSealed: false })
 } catch (e) {
   bad('UI 状态异常：' + String(e.message).slice(0, 160))
+}
+
+/* 6.7 面板 HTTP 接口（纯函数） */
+try {
+  const st = handleGet('/user-quotes?op=state', projectDir)
+  assert(st.code === 200 && st.body.ok && st.body.sidebar.id === 'user-quotes', 'GET op=state 返回侧栏入口')
+  const canon = handleGet('/user-quotes?op=data&view=canon', projectDir)
+  assert(canon.code === 200 && Array.isArray(canon.body.rows), 'GET view=canon 返回行')
+  const superv = handleGet('/user-quotes?op=data&view=super', projectDir)
+  const sealedInSuper = superv.body.rows.some((r) => r.visibility === 'sealed')
+  assert(superv.code === 200 && sealedInSuper, 'GET view=super 含 sealed（人侧）')
+  const led = handleGet('/user-quotes?op=data&view=ledger', projectDir)
+  assert(led.code === 200 && !led.body.items.some((e) => String(e.text).includes('这是独立评估')), 'GET view=ledger 不含 sealed')
+  const bad = handlePost({ act: '回填' }, projectDir)
+  assert(bad.code === 400, '未知 act 返回 400')
+  const synced = handlePost({ act: 'sync' }, projectDir)
+  assert(synced.code === 200 && synced.body.ok, 'POST act=sync 可执行')
+  const tg = handlePost({ act: 'toggle' }, projectDir)
+  assert(tg.code === 200 && typeof tg.body.state.enabled === 'boolean', 'POST act=toggle 返回新状态')
+  handlePost({ act: 'toggle' }, projectDir)
+  const prom = handlePost({ act: 'promote', text: '结论C：测试', evidence: ['nope'], scope: '结论' }, projectDir)
+  assert(prom.code === 400 && prom.body.ok === false, 'POST act=promote 拒绝假证据')
+} catch (e) {
+  bad('HTTP 接口异常：' + String(e.message).slice(0, 160))
 }
 
 /* 7. 回填在真实项目上只读验证 */
