@@ -18,3 +18,5 @@
 
     - id: user-quotes
       name: '@dsh-local/n2v-kit/plugins/user-quotes/index.js'   # 项目级用户历代原话台账：agent 只读 open；sealed 在 %DSH_HOME%；新行需重启生效
+    - id: user-quotes-client
+      name: '@dsh-local/n2v-kit/plugins/user-quotes'   # 包根（不是文件）：Web 客户端按 package.json 的 dsh.client 装配，行指向文件则客户端永不注册
