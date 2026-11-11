@@ -2,7 +2,7 @@
 // 挂载：kit 的 user-quotes 行（host）+ package.json 的 dsh.client（本文件）
 // 纪律：本文件只读 /user-quotes 接口；sealed 的读与写都只在这里（人打开的界面），agent 工具拿不到。
 window.__ModuleLoader__.load({
-  id: '@dsh-local/n2v-kit/plugins/user-quotes/client',
+  id: '@dsh-local/user-quotes',
   factory: (require) => {
     const React = require('react')
     const h = React.createElement
