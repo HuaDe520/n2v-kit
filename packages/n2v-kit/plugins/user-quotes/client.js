@@ -84,7 +84,31 @@ window.__ModuleLoader__.load({
       const head = h('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '10px' } },
         TABS.map(([k, label]) => h('button', { key: k, style: tabBtn(tab === k), onClick: () => { setTab(k); post({ act: 'save', patch: { tab: k } }) } }, label)),
         h('span', { style: { flex: 1 } }),
+        h('select', {
+          key: 'uq-project',
+          value: (state && state.state && state.state.project) || '',
+          title: '切换项目（不同项目各有自己的台账）',
+          onChange: async (e) => {
+            const v = e.target.value
+            await post({ act: 'save', patch: { project: v || null } })
+            setMsg('已切换到：' + (v || '自动'))
+            setTimeout(() => load(tab), 100)
+          },
+          style: { ...btn, padding: '2px 6px', cursor: 'pointer', maxWidth: '220px' },
+        }, [
+          h('option', { key: '', value: '' }, '自动（有台账的项目）'),
+          ...((state && state.projects) || []).map((p) => h('option', { key: p.path, value: p.path }, p.name + (p.open ? ' · ' + p.open + ' 条' : ''))),
+        ]),
         stats ? h('span', { style: { fontSize: '12px', color: C.t2 } }, `open ${stats.open} · sealed ${stats.sealed} · ${stats.profile}`) : null,
+        h('button', { style: btn, title: '把任意目录加进来（不限 n2v/s2v 项目根）', onClick: async () => {
+          const dir = window.prompt('项目目录绝对路径（例如 D:\\dsh\\myproj）：')
+          if (!dir) return
+          const j = await post({ act: 'add-project', path: dir })
+          setMsg(j.ok ? '已添加：' + dir : ('失败：' + (j.error || '')))
+          const s2 = await fetch(API + '?op=state', { cache: 'no-store' }).then((r) => r.json())
+          if (s2.ok) setState(s2)
+          load(tab)
+        } }, '＋项目'),
         h('button', { style: btn, onClick: () => { setTab(tab); load(tab) } }, '刷新'))
 
       const body = () => {

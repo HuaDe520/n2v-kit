@@ -14,19 +14,53 @@ import {
   promoteConclusion, backfill, projectPaths, loadIndex, saveIndex,
 } from './core.mjs'
 import { writeAgentsBlock } from './inject.mjs'
-import { saveUiState, toggleEnabled, panelModel } from './ui.mjs'
+import { saveUiState, toggleEnabled, panelModel, loadUiState } from './ui.mjs'
+import { PROFILES } from './profiles.mjs'
 
 function writeJsonl(file, rows) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''), 'utf8')
 }
 
+/** 可切换的项目：扫描 n2v/s2v 根目录 + 任何已存在 .user-quotes 的目录 */
+export function listProjects() {
+  const out = []
+  const roots = [...(PROFILES.n2v.roots || []), ...(PROFILES.s2v.roots || [])]
+  for (const root of roots) {
+    let names = []
+    try { names = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name) } catch { continue }
+    for (const n of names) {
+      if (n.startsWith('.') || n === 'node_modules') continue
+      const dir = path.join(root, n)
+      const ledger = path.join(dir, '.user-quotes', 'open.jsonl')
+      let open = 0
+      try {
+        open = fs.readFileSync(ledger, 'utf8').split('\n').filter((l) => l.trim() && !l.includes('"visibility":"sealed"')).length
+      } catch { /* 没台账 */ }
+      out.push({ name: n, path: dir, open, hasLedger: open > 0 })
+    }
+  }
+  // 自定义项目（任意目录，不限 n2v/s2v 根）
+  for (const dir of new Set(loadUiState().extraProjects || [])) {
+    try {
+      if (!fs.statSync(dir).isDirectory()) continue
+    } catch { continue }
+    const ledger = path.join(dir, '.user-quotes', 'open.jsonl')
+    let open = 0
+    try { open = fs.readFileSync(ledger, 'utf8').split('\n').filter((l) => l.trim() && !l.includes('"visibility":"sealed"')).length } catch { /* 无台账 */ }
+    out.push({ name: path.basename(dir), path: dir, open, hasLedger: open > 0, extra: true })
+  }
+  out.sort((x, y) => (Number(y.hasLedger) - Number(x.hasLedger)) || (y.open - x.open) || x.name.localeCompare(y.name))
+  return out
+}
+
 export function handleGet(url, fallbackProject) {
   const u = new URL(url, 'http://local')
   const op = u.searchParams.get('op') || 'state'
-  const project = u.searchParams.get('project') || fallbackProject
+  const st = loadUiState()
+  const project = u.searchParams.get('project') || st.project || fallbackProject
   if (!project) return { code: 400, body: { ok: false, error: '没有可用项目：传 project 或在设置里选一个' } }
-  if (op === 'state') return { code: 200, body: { ok: true, ...panelModel(project), stats: statsOf(project) } }
+  if (op === 'state') return { code: 200, body: { ok: true, ...panelModel(project), stats: statsOf(project), projects: listProjects() } }
   const view = u.searchParams.get('view') || 'canon'
   if (view === 'canon') {
     const rows = canonOf(project, { limit: Number(u.searchParams.get('limit')) || 20 })
@@ -55,6 +89,14 @@ export function handlePost(body, fallbackProject) {
   const project = body.project || fallbackProject
   if (act === 'toggle') return { code: 200, body: { ok: true, state: toggleEnabled() } }
   if (act === 'save') return { code: 200, body: { ok: true, state: saveUiState(body.patch || {}) } }
+  if (act === 'add-project') {
+    const dir = String(body.path || '').trim()
+    if (!dir) return { code: 400, body: { ok: false, error: '缺 path' } }
+    try { if (!fs.statSync(dir).isDirectory()) return { code: 400, body: { ok: false, error: '不是目录：' + dir } } } catch { return { code: 400, body: { ok: false, error: '目录不存在：' + dir } } }
+    const cur = loadUiState().extraProjects || []
+    const next = Array.from(new Set([...cur, dir]))
+    return { code: 200, body: { ok: true, state: saveUiState({ extraProjects: next, project: dir }), projects: listProjects() } }
+  }
   if (!project) return { code: 400, body: { ok: false, error: '没有可用项目' } }
   if (act === 'sync') return { code: 200, body: { ok: true, ...writeAgentsBlock(project) } }
   if (act === 'backfill') {
