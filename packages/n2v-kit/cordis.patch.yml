@@ -15,8 +15,3 @@
       name: '@local/n2v-tools-ui'   # 工具管理器 + 技能宫殿（原生 UI，开关在面板内）
     - id: n2v-tools
       name: '@dsh-local/n2v-tools/index-v16.js'   # agent 原生工具：服务/看门狗/同步/开关/跨代投递/换代/上下文/GPU/门禁/专家桥 + POST /n2v/manager/ensure（管理器自动拉起，2026-10-25）
-
-    - id: user-quotes
-      name: '@dsh-local/n2v-kit/plugins/user-quotes/index.js'   # 项目级用户历代原话台账：agent 只读 open；sealed 在 %DSH_HOME%；新行需重启生效
-    - id: user-quotes-client
-      name: '@dsh-local/n2v-kit/plugins/user-quotes'   # 包根（不是文件）：Web 客户端按 package.json 的 dsh.client 装配，行指向文件则客户端永不注册

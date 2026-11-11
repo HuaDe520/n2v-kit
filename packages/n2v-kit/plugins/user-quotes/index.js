@@ -26,6 +26,18 @@ function resolveProject(name) {
   }
   if (process.env.N2V_PROJECT) return process.env.N2V_PROJECT
   try {
+    const names = fs.readdirSync(N2V_PROJECTS, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)
+    // 优先选"已经有台账"的项目：面板默认就该落在有数据的地方，而不是最近创建的空项目
+    const withLedger = names.filter((n) => fs.existsSync(path.join(N2V_PROJECTS, n, '.user-quotes', 'open.jsonl')))
+    if (withLedger.length) {
+      const scored = withLedger.map((n) => {
+        const f = path.join(N2V_PROJECTS, n, '.user-quotes', 'open.jsonl')
+        let size = 0
+        try { size = fs.statSync(f).size } catch { /* ignore */ }
+        return { n, size, mtime: (() => { try { return fs.statSync(f).mtimeMs } catch { return 0 } })() }
+      }).sort((a, b) => (b.size - a.size) || (b.mtime - a.mtime))
+      return path.join(N2V_PROJECTS, scored[0].n)
+    }
     const obj = JSON.parse(fs.readFileSync(path.join(N2V_PROJECTS, '.project-sessions.json'), 'utf8'))
     let best = null
     for (const [n, v] of Object.entries(obj)) if (!best || String(v.createdAt || '') > String(best[1].createdAt || '')) best = [n, v]
@@ -35,8 +47,16 @@ function resolveProject(name) {
 }
 
 export default {
-  inject: ['tools'],
+  inject: ['tools', 'webServer'],
   apply(ctx) {
+    const __mark = (extra) => {
+      try {
+        const dir = path.join(process.env.DSH_HOME || '', 'user-quotes')
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(path.join(dir, 'mount.json'), JSON.stringify({ at: new Date().toISOString(), pid: process.pid, cwd: process.cwd(), ...extra }, null, 2), 'utf8')
+      } catch { /* ignore */ }
+    }
+    __mark({ stage: 'apply-start' })
     const d = ctx.tools.register(defineTool({
       name: 'user_quotes',
       description: '项目级「用户历代原话」台账：逐字原话，不是上一代的总结。op=list 按代/关键词/主题取原话；op=canon 拿「口径卡」（每个主题的现行原话，注入用的小块）；op=review 看待裁决的改口径项；op=stats 看规模；op=backfill 增量回填历史会话（幂等）。说明：sealed 条目不可见，只给数量，不要推测其内容。',
@@ -88,9 +108,21 @@ export default {
 
     /* ---- 面板 HTTP：GET /user-quotes?op=state|data，POST /user-quotes {act} ---- */
     const offs = []
+    let __webInfo = { hasWeb: false, key: null }
     try {
-      const web = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
-      if (web && typeof web.register === 'function') {
+      const candidates = [
+        ['ctx.webServer', () => ctx.webServer],
+        ['get(webServer)', () => (typeof ctx.get === 'function' ? ctx.get('webServer') : undefined)],
+        ['get(web)', () => (typeof ctx.get === 'function' ? ctx.get('web') : undefined)],
+      ]
+      let web
+      for (const [name, pick] of candidates) {
+        try {
+          const v = pick()
+          if (v && typeof v.register === 'function') { web = v; __webInfo = { hasWeb: true, key: name }; break }
+        } catch (e) { __webInfo.lastErr = name + ': ' + String(e && e.message) }
+      }
+      if (web) {
         offs.push(web.register({
           kind: 'exact',
           path: '/user-quotes',
@@ -120,8 +152,46 @@ export default {
             }
           },
         }))
+        __mark({ stage: 'route-registered', path: '/user-quotes', ...__webInfo })
+        // 兜底：若路由匹配把 query 也算进路径，exact 会 404；再注册一条前缀路由（失败不影响主路由）
+        try {
+          offs.push(web.register({
+            kind: 'prefix',
+            path: '/user-quotes',
+            handler: async (req, res) => {
+              const send = (code, obj) => {
+                try {
+                  res.statusCode = code
+                  res.setHeader('content-type', 'application/json; charset=utf-8')
+                  res.setHeader('cache-control', 'no-store')
+                  res.end(JSON.stringify(obj))
+                } catch { /* client gone */ }
+              }
+              try {
+                const fallback = resolveProject(null)
+                if ((req.method || 'GET') === 'GET') {
+                  const r = handleGet(req.url || '/user-quotes', fallback)
+                  return send(r.code, r.body)
+                }
+                let raw = ''
+                for await (const chunk of req) { raw += chunk; if (raw.length > 400000) break }
+                let body = {}
+                try { body = JSON.parse(raw || '{}') || {} } catch { body = {} }
+                const r = handlePost(body, fallback)
+                return send(r.code, r.body)
+              } catch (e) {
+                return send(500, { ok: false, error: String((e && e.message) || e) })
+              }
+            },
+          }))
+          __mark({ stage: 'route-registered-prefix', path: '/user-quotes', ...__webInfo })
+        } catch (e) { __mark({ stage: 'prefix-register-failed', error: String((e && e.message) || e) }) }
+      } else {
+        __mark({ stage: 'web-not-found', ...__webInfo })
       }
-    } catch (e) { console.warn('[user-quotes] 面板路由挂载失败：', e && e.message) }
+    } catch (e) {
+      __mark({ stage: 'web-error', error: String((e && e.message) || e), ...__webInfo })
+    }
     return () => { try { d && d() } catch { /* ignore */ } for (const off of offs) { try { off && off() } catch { /* ignore */ } } }
   },
 }
