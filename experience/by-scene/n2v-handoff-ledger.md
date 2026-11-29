@@ -128,3 +128,27 @@
 - 措辞纪律（重要）：`bridge` 时是主会话**按人格文本扮演**，只能说"按 X 的人格文本复核"，**不能说"专家给的意见"**；`off` 就写"本阶段无专家意见（原因）"，不假装。
 - 判据：`chain/_chk-skill-split.mjs` 逐行还原绿（642/607 个非空行全存活）——追加行必须**只加不改**；我在 stv 08 曾把原第 4 条改号成第 5 条，门禁立刻报"真丢了 1 行"，改回"3-b + 原 4 不动"才绿。
 - 复用点：**"能力可用"要在技能里落成"什么节点做什么动作 + 产物落哪 + 怎么裁决"**，否则插件装了也只是一句没人执行的许可。
+
+## 场景：**"上下文监测"必须只认精确投影——一个投影字段的静默变更，让看门狗与面板同时说谎**（2026-11-29 用户报障）
+
+- 用户原话：「n2v自动换代上下文监测有问题」（随后：「弄好维护一下n2v的github仓库」）。
+- 现象（双份错，同一时刻互相矛盾）：
+  · 自动换代会在**真实压力只有 13%** 时就触发：提醒一次 → 等 25 分钟 → 空闲即换；
+  · 而同一时刻 `n2v_ctx` 显示「上下文 ≈ 0k / 1000k（0%），压力正常」。
+- 根因（实测，不是推测）：
+  · DSH 的 `session/list` 只回**轻量投影**——`projections.values` 里只有 contextHeaders / contextActivity /
+    tokenUsage / title / goal / sessionListMetadata，而 `contextPressure` / `contextBreakdown` / `sessionStats`
+    **全是 null**（实测某代 values keys 已无这三项）；
+  · 工作台 `sessionTokenSum()` 的兜底是「tokenUsage 四项求和」，而那是**累计流量**（cacheRead 每轮累加，
+    实测 93k+19k+2690k ≈ 2.8M）⇒ 任何跑过几轮的会话都 ≥ hardAt(750k) ⇒ **天天判 hard**；
+  · 插件侧取不到压力就落到 0 ⇒ `n2v_ctx` 报"压力正常"、`/n2v/generations`（上下文面板的跨代视图）pct 全 null。
+- 正解：
+  · 精确投影走 `session/projections`（参数 `{sessionId}`，返回 `{ values: {...} }`，**要归一化 values**，
+    直接读 r.contextPressure 永远是 undefined）；工作台走 `/n2v/session` op=projections 无令牌代理；
+  · **取不到就报"未知"并跳过 tick，绝不补 0、绝不用 tokenUsage 求和冒充压力**——补 0 等于把监测调成静默瞎掉；
+  · 别给 `session/projections` 留 token-RPC 兜底：DSH 没有 `/api/session/projections` 这条 HTTP 路由（实测 404），
+    代理一慢就会白等一轮再抛 404，把真正原因（代理超时）盖住。
+- 判据（修后实测 `/api/session-stats`）：gen32 = 135520/1000000（13.6%）、占位项目 23.1% / 13.9% / 44.8% / 7.9%，
+  `pressureSource=contextPressure`；修前这五个全部被误判为 >75%。
+- 复用点：**"读数类"监测（上下文/成本/进度）只认精确来源，兜底宁可"未知"也不要猜**；
+  投影字段会随 DSH 版本变——升级后第一件事是把 `contextPressure` 这类键复查一遍，别等用户发现"提醒不对劲"。
