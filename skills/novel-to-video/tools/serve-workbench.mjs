@@ -602,26 +602,31 @@ async function sessionSnapshotMap() {
   } catch (e) { return new Map(); }
 }
 
-async function sessionTokenSum(sessionId) {
-  /* 🔴 2026-11-29 重写（用户报障「自动换代上下文监测有问题」的根因就在这里）：
-   * 旧顺序 = list 快照的 contextPressure → contextBreakdown → **tokenUsage 四项求和**。
-   * 前两者在当前 DSH 的 session/list 里恒为 null ⇒ 每次都落到第三档，而 tokenUsage 是**累计流量**
-   * （cacheRead 每轮累加，实测 2.8M）⇒ /api/session-stats 与看门狗把每个会话都判成 hard ⇒ 误换代。
-   * 新顺序 = list 快照的 contextPressure（便宜，一次 RPC 全量）→ **session/projections 全量投影**（准）→
-   * contextBreakdown 求和 → **-1（未知，跳过）**。绝不拿 tokenUsage 求和冒充压力。 */
+async function sessionPressure(sessionId) {
+  /* 🔴 2026-11-29（用户第二次报障：「假读数,现在才21%」）：
+   * 看门狗算出的 sum 与面板读数必须**同源同分母**，否则提醒就是噪音。
+   * 这里返回 { tokens, win, src }：tokens 来自精确投影的 contextPressure.pressureTokens，
+   * win 来自同一个投影的 contextWindow（实测本机是 **960000**，不是 1M！）。
+   * 旧代码 pct 一律除以 CTX_ASSUME(1e6)，窗口 960k 时会算小 4%；更重要的是——
+   * 一旦 tokens 走错通道（例如拿到窗口值或累计流量），pct 就会离谱。所以这里把 win 一起带出去。 */
   try {
     const v = await sessionListCached(8000);
     const it = ((v && v.items) || []).find((x) => x.sessionId === sessionId);
     const vals = (it && it.projections && it.projections.values) || null;
-    const quick = valuesPressure(vals);
-    if (quick >= 0) return quick;
+    const quick = pressureOf(vals);
+    if (quick.tokens >= 0) return quick;
   } catch (e) { /* 落到精确通道 */ }
   const full = await sessionProjFull(sessionId);
   if (full) {
     const p = pressureOf(full);
-    if (p.tokens >= 0) return p.tokens;
+    if (p.tokens >= 0) return p;
   }
-  return -1;
+  return { tokens: -1, win: CTX_ASSUME, src: 'unknown' };
+}
+/* 兼容壳：老调用点只要数字（未知返回 -1） */
+async function sessionTokenSum(sessionId) {
+  const p = await sessionPressure(sessionId);
+  return p.tokens;
 }
 /* list 快照里的压力（只认真压力字段，不做 tokenUsage 兜底） */
 function valuesPressure(vals) {
@@ -805,15 +810,25 @@ async function watchdogTick() {
     const active = running || recent || batchActive.has(name);
     // 🔴 休眠项目静默跳过：不写账、不提醒、不叫醒（"没在跑的项目被开起来"就是这个闸门缺失导致的）
     if (!active) continue;
-    const sum = await sessionTokenSum(b.sessionId);
-    if (sum < 0) continue;
+    const pr = await sessionPressure(b.sessionId);
+    if (pr.tokens < 0) continue;
+    const sum = pr.tokens;
+    const win = pr.win || CTX_ASSUME;
     if (sum < cfg.softAt) {
       if (b.remindAt || b.autoAt || b.remindLevel) { b.remindAt = 0; b.autoAt = 0; b.remindLevel = ''; saveBinds(binds); }
       continue;
     }
     const hard = sum >= cfg.hardAt;
     const level = hard ? 'hard' : 'soft';
-    const pct = Math.round((sum / CTX_ASSUME) * 100);
+    const pct = Math.round((sum / win) * 100);
+    console.log('[watch] bind ' + name + ' ' + sum + '/' + win + ' = ' + pct + '% (' + pr.src + ') prev=' + (b.lastSum || 0));
+    /* 🔴 抗瞬时尖峰（2026-11-29 用户第二次报障"假读数"）：单次 tick 的读数可能是**瞬时峰值**——
+     * 上一轮灌进来的大工具输出（几百行清单/目录枚举）会在下一次请求前被 spill 落盘，
+     * 于是 4 分钟后同一会话就掉回 20%。只凭一个点就提醒/换代 = 噪音。
+     * 判据：**上一次观测也过半阈值**才认（提醒最多延后一个 tick）。 */
+    const prevSum = Number(b.lastSum || 0);
+    if (prevSum !== sum) { b.lastSum = sum; saveBinds(binds); }
+    if (prevSum < cfg.softAt) continue;   // 首次/上次未过阈值 ⇒ 只记录，不发提醒（防单点尖峰）
     // 提醒去重：默认**同一会话同一档只提醒一次**；soft→hard 升档允许再提醒一次（不再每 25 分钟重复叫醒）
     const shouldRemind = !b.remindAt
       || (cfg.remindOnce === false && now - b.remindAt > cfg.autoSwitchAfterMin * 60000)
@@ -862,18 +877,29 @@ async function watchdogTick() {
       const updatedAt = snap.updatedAt || 0;
       const recent = cfg.activeWithinH > 0 && updatedAt > 0 && (now - updatedAt) < cfg.activeWithinH * 3600 * 1000;
       if (!running && !recent) continue;
-      const sum = await sessionTokenSum(id);
-      if (sum < 0 || sum < cfg.softAt) continue;
-      const level = sum >= cfg.hardAt ? 'hard' : 'soft';
       const rec = store[id] || {};
-      if (rec.remindAt && rec.level === level) continue;
-      const pct = Math.round((sum / CTX_ASSUME) * 100);
-      const tip = '【n2v 上下文提醒】本会话上下文 ≈ ' + Math.round(sum / 1000) + 'k（' + pct + '%），已过' + (level === 'hard' ? '硬' : '软') + '阈值。\n'
+      const pr = await sessionPressure(id);
+      if (pr.tokens < 0) continue;
+      const sum = pr.tokens;
+      const win = pr.win || CTX_ASSUME;
+      /* 现场日志（诊断用，只打"有量"的会话）：哪个会话、多少 token、哪个窗口、哪条通道。
+       * 用户报「假读数」时，先看这几行就能分清是"读数错"还是"看的人换了口径"（压缩/裁剪后变小）。 */
+      if (sum > 100000) console.log('[watch] session ' + id + ' ' + sum + '/' + win + ' = ' + Math.round((sum / win) * 100) + '% (' + pr.src + ') prev=' + (rec.lastSum || 0) + ' cwd=' + cwd);
+      if (sum < cfg.softAt) continue;
+      /* 抗瞬时尖峰：上次观测也要超过半阈值才认（同绑定分支的理由） */
+      const prevSum = Number(rec.lastSum || 0);
+      if (prevSum !== sum) { store[id] = { ...rec, lastSum: sum }; dirty = true; }
+      if (prevSum < cfg.softAt) continue;   // 同绑定分支：单点尖峰不发提醒
+      const level = sum >= cfg.hardAt ? 'hard' : 'soft';
+      const rec2 = store[id] || {};
+      if (rec2.remindAt && rec2.level === level) continue;
+      const pct = Math.round((sum / win) * 100);
+      const tip = '【n2v 上下文提醒】本会话上下文 ≈ ' + Math.round(sum / 1000) + 'k（' + pct + '%，窗口 ' + Math.round(win / 1000) + 'k · 来源 ' + pr.src + '），已过' + (level === 'hard' ? '硬' : '软') + '阈值。\n'
         + '· 换会话/交接前先处理**目标（goal）**：有活动目标就先 update_goal pause/complete —— 否则旧会话会继续自动续跑（双主人、烧 token）。\n'
         + '· 换会话可选通用交接：n2v_handoff（先 preview，零副作用）；或收尾后由用户开新会话。\n'
         + '· 本提醒每个会话每档只发一次；非 n2v 项目会话只提醒、不自动换。';
-      try { await injectPrompt(id, tip); store[id] = { remindAt: now, level, cwd, at: new Date().toISOString() }; dirty = true; }
-      catch (e) { store[id] = { remindAt: 0, level: '', cwd, error: String((e && e.message) || e) }; dirty = true; }
+      try { await injectPrompt(id, tip); store[id] = { ...rec2, remindAt: now, level, cwd, lastSum: sum, at: new Date().toISOString() }; dirty = true; }
+      catch (e) { store[id] = { ...rec2, remindAt: 0, level: '', cwd, lastSum: sum, error: String((e && e.message) || e) }; dirty = true; }
     }
     // 清掉 7 天前的记录（文件别无限长）
     for (const k of Object.keys(store)) { const at = store[k] && store[k].remindAt; if (at && (now - at) > 7 * 24 * 3600 * 1000) { delete store[k]; dirty = true; } }
