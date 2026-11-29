@@ -1,0 +1,25 @@
+{
+  "name": "@local/n2v-tool-manager",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "n2v/s2v 工具管理器侧栏入口：把 127.0.0.1:8890 的管理器嵌进 Harness Web UI（sidebar.panellist + main）",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": ["index.js", "client.js", "cordis.patch.yml", "icon.svg"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

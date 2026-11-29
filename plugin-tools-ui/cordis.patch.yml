@@ -1,0 +1,3 @@
+- insert:
+    - id: n2v-tools-ui
+      name: '@local/n2v-tools-ui'

@@ -1,0 +1,3 @@
+- insert:
+    - id: n2v-tool-manager
+      name: '@local/n2v-tool-manager'

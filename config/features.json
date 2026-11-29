@@ -1,0 +1,8 @@
+{
+  "askGate": true,
+  "costGate": true,
+  "confirmPanel": true,
+  "confirmPanelClient": true,
+  "toolManager": true,
+  "skillPalace": true
+}

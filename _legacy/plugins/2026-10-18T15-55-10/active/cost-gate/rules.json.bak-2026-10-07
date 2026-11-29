@@ -1,0 +1,686 @@
+{
+ "note": "cost-gate 的规则数据（经验/技能规则的『机器可匹配形式』）。每条都带 rule + source 溯源；改本文件不必重启 DSH（插件按 TTL 重读，默认 15 秒）。⚠️ 只放**能被机器精确匹配**的规则 —— 判据不精确的宁可不放（误报多的门禁会被学会忽略 = 等于没有）。⚠️ 本文件必须是严格 JSON：字符串里要用引号请用「」『』，ASCII 双引号必须转义（硬规则 41 那个坑，本文件第一版就是被它绊倒的）。",
+ "version": 4,
+ "dispatch": {
+  "note": "门①（派子代理前怼 9 条省 token 硬锚点）的权威配置。**改本节 15 秒生效，不用重启**；⚠️ 对应环境变量若设了就优先（临时急用/一键关掉用），没设才用本节的值得。",
+  "tools": [
+   "subagent",
+   "subagent_fork",
+   "workflow",
+   "ralph"
+  ],
+  "toolsWhy": "为什么把 workflow/ralph 也算进来：硬锚点 4 明写「禁 fan-out（含 workflow 大规模扇出）」，而 2026-09-10 的「42 个并发子代理把 DSH 撑崩」正是这条路的真实事故。派 workflow/ralph 时把 9 条锚点 + 派发前四问怼一遍，比任何文档都管用。",
+  "quietMs": 90000,
+  "maxDenies": 6,
+  "minFreeGb": 6
+ },
+ "contextBomb": {
+  "enabled": true,
+  "minBytes": 32768,
+  "minBytesWhy": "32KB ≈ 1.6 万 token ≈ 健康线 80k/步 的 1/5（硬锚点 8）。实测校准（2026-09-13）：SKILL.md 17.4KB / n2v-experience 28.6KB / 00-HANDOFF.md 22.4KB 放行；project.json 56.7KB / _STV-CHECKLIST.md 44.3KB / experience/07-n2v-project.md 70.2KB / 归档 166~320KB / workbench.html 5.6MB 会拦。",
+  "onlyWholeFile": true,
+  "onlyWholeFileWhy": "只在**没有 limit/offset 的整篇读**时拦 —— 切片读正是我们要的，不该拦。",
+  "knownGap": "⚠️ 实测已知盲区：`fs.resolve()` 对**相对路径**是按**进程 cwd** 解析的（本机实测 = D:\\dsh\\script-to-video-ui），不是会话工作区 ⇒ 相对路径读大文件时拿不到 size。**已用两条判据兜**：① namePatterns（生成物/归档，永不需要 stat）② heavyNames（重型账本名，测不到大小就拦）。除此之外仍会 fail-open 漏掉 —— 但**不误报**。",
+  "namePatterns": [
+   "^workbench\\.html$",
+   "^SKILL-full-.*\\.md$",
+   "-experience-full-.*\\.md$"
+  ],
+  "namePatternsWhy": "生成物与逐字归档（本项目没有 git，归档不能删）：整篇读几乎从不必要，要核对原文时读片段或 grep。",
+  "heavyNames": {
+   "minBytes": 32768,
+   "patterns": [
+    "^project\\.json$",
+    "^00-HANDOFF(-archive)?\\.md$",
+    "^_STV-CHECKLIST\\.md$",
+    "^\\d{2}-n2v-project\\.md$"
+   ],
+   "why": "本项目惯读的**重型账本/手册**：project.json 56.7KB ／ _STV-CHECKLIST.md 44.3KB ／ experience/07-n2v-project.md 70.2KB ／ 00-HANDOFF-archive.md 320KB。判据：**能测到大小 ⇒ 按 minBytes 判**（别的项目里 2KB 的 project.json 照读，不受影响）；**测不到大小（相对路径那条盲区）⇒ 宁可拦一次**，因为读了就是几万 token。不想被拦就把对应 pattern 从本数组删掉（改完 15 秒生效，**不用重启**）。"
+  }
+ },
+ "branches": {
+  "enabled": true,
+  "mode": "deny",
+  "modeWhy": "⚠️ 默认 warn（只告警不拦）：本代挂上这道门时，17 代正在同一个 DSH 进程里做正常线，而**挂载之前**发生的读册动作我看不到 ⇒ 会对老会话误报。翻成 deny 只需把本字段改成 deny，15 秒内自动生效（**不需要重启**）。新会话从第一秒起就有读册记录，可以放心开 deny。",
+  "quietMs": 3600000,
+  "note": "技能/经验侧的『第三层（强制层）』：要对某分支的产物动手、而**本会话还没读过管这件事的那一册** ⇒ 提醒（或拦一次）并给出**只读那一册**的命令。这既是 gen16 设计的『动作触发』落地，也是『不必要读的别多读』—— 只读你要的那一册，不是 19 册全读。",
+  "roots": {
+   "n2v": "C:/Users/Administrator/.agents/skills/novel-to-video",
+   "stv": "C:/Users/Administrator/.agents/skills/script-to-video",
+   "exp": "D:/dsh/output/experience",
+   "proj": "D:/dsh/n2v-projects/高武万族我在模拟中飞升未来"
+  },
+  "maps": [
+   {
+    "key": "intake-read",
+    "where": "n2v",
+    "manual": "stages/01-intake-read.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "/bookshelf/",
+    "why": "接书与阅读建档（速读卡/骨架/伏笔表/梗词典/名场面）的规矩都在这一册"
+   },
+   {
+    "key": "assets",
+    "where": "n2v",
+    "manual": "stages/02-assets.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "/assets/",
+    "why": "角色卡/定妆矩阵任一格/场景净场图/道具卡（本动作门禁：_chk-assets-manifest.mjs ｜ _qa-cell-gate.py）"
+   },
+   {
+    "key": "episodes",
+    "where": "n2v",
+    "manual": "stages/03-episodes.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "/episodes/",
+    "why": "分集与段落级改编 + 保真三红线（情节节点·伏笔·双关谐音梗）（门禁：_chk-n2v-spec.mjs 阶段 5 ｜ _chk-attribution.mjs）"
+   },
+   {
+    "key": "publish-feedback",
+    "where": "n2v",
+    "manual": "stages/05-publish-feedback.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "/feedback/",
+    "why": "平台绑定/发布/观众反馈闭环与『让子弹飞』裁决窗口都在这一册"
+   },
+   {
+    "key": "workbench-handoff",
+    "where": "n2v",
+    "manual": "stages/06-workbench-handoff.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "(workbench\\.html|/_workbench/|/n2v-projects/[^/]+/experience/)",
+    "why": "工作台/交接单/写项目经验/账本与工具约定 都归这一册（门禁：_chk-skills-read.mjs ｜ _chk-status-fresh.mjs ｜ _chk-exp-rules.mjs）"
+   },
+   {
+    "key": "frames",
+    "where": "stv",
+    "manual": "stages/04-frames.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "/frames/",
+    "why": "首尾帧生成与角色一致性（stv 侧；先查本机现成方案那一册）"
+   },
+   {
+    "key": "video",
+    "where": "stv",
+    "manual": "stages/05-video.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "/videos/",
+    "why": "视频生成（运动提示词 + 首尾帧驱动）的规矩都在这一册"
+   },
+   {
+    "key": "deliver",
+    "where": "stv",
+    "manual": "stages/06-deliver.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "(/audio/|/subtitles/)",
+    "why": "混音/字幕/成片交付的规矩都在这一册"
+   },
+   {
+    "key": "anima-image",
+    "where": "exp",
+    "manual": "by-scene/anima-image.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "(/assets/|/frames/)",
+    "why": "出图场景的硬规则（门禁：_qa-frames.py ｜ _qa-cell-gate.py —— 后者已焊进 _stv-img-batch.mjs 出图后自动跑）"
+   },
+   {
+    "key": "h3-video",
+    "where": "exp",
+    "manual": "by-scene/h3-video.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "/videos/",
+    "why": "生视频场景的硬规则（门禁：node _vid-batch.mjs 自带预检 ｜ 任务后 _qa-clips.mjs）"
+   },
+   {
+    "key": "ffmpeg-assemble",
+    "where": "exp",
+    "manual": "by-scene/ffmpeg-assemble.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "(/audio/|/subtitles/)",
+    "why": "拼装/字幕/混音场景（门禁：_chk-sync.py ｜ _chk-subtiming.py ｜ _music-probe.py）"
+   },
+   {
+    "key": "pipeline-accounts",
+    "where": "exp",
+    "manual": "by-scene/pipeline-accounts.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "(project\\.json|00-HANDOFF\\.md)$",
+    "why": "改账本与门禁/动台词/接手上代/同步工作台（门禁：_chk-attribution.mjs ｜ _chk-status-fresh.mjs ｜ _chk-n2v-spec.mjs ｜ _chk-assets-manifest.mjs）"
+   },
+   {
+    "key": "handwritten-data",
+    "where": "exp",
+    "manual": "by-scene/handwritten-data.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "_batch[-_].*\\.json$",
+    "why": "手写批次 JSON/开关/编码/路径 的坑（BOM、JSON 引号、copyTo 转义…见规则 36~65 与 101）"
+   },
+   {
+    "key": "maintenance",
+    "where": "exp",
+    "manual": "MAINTENANCE.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "/output/experience/",
+    "readHint": "read D:/dsh/output/experience/MAINTENANCE.md",
+    "why": "要动经验仓库本身（改规则/加规则/压缩）之前必须先读维护规则 —— 归位、编号、压缩前逐字归档，三条都不许凭记性"
+   },
+   {
+    "key": "to-production",
+    "where": "n2v",
+    "manual": "stages/04-to-production.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "03-input\\.md$",
+    "why": "**交 script-to-video 出片的输入包**（n2v 侧规格）—— 这是两个技能的接缝产物，写它之前两边的手册都该在手边"
+   },
+   {
+    "key": "input-collect",
+    "where": "stv",
+    "manual": "stages/01-input-collect.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "03-input\\.md$",
+    "why": "**输入包在 stv 侧的接收与自检**（缺字段/字段名不符是这一册在管）"
+   },
+   {
+    "key": "storyboard",
+    "where": "stv",
+    "manual": "stages/02-storyboard.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "02-storyboard\\.md$",
+    "why": "**分镜表与台词归属总账**（每个 cue 一行、必须带「说话人」）—— 经验第 82 条说它是归属问题的权威账本，改它之前必须先读这一册"
+   },
+   {
+    "key": "consistency",
+    "where": "stv",
+    "manual": "stages/03-consistency.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "(^|/)refs/",
+    "why": "**角色一致性（定妆参考图）** —— 本项目身份漂移（T47/T52）反复出问题的地方；写 `refs/` 之前该读这一册"
+   },
+   {
+    "key": "encoding-paths",
+    "where": "exp",
+    "manual": "by-scene/encoding-paths.md",
+    "tools": [
+     "write",
+     "edit"
+    ],
+    "pathMatch": "\\.(cmd|ps1)$",
+    "why": "写 Windows 脚本（.cmd/.ps1）时的编码与路径坑：`.cmd` 必须 CRLF+纯 ASCII、`.ps1` 要 BOM 或纯 ASCII、PS 5.1 把无 BOM 的 UTF-8 当 GBK（第 101/104/132 条）"
+   }
+  ],
+  "coverage": {
+   "note": "**覆盖面声明**：磁盘上每一本手册都必须在这里声明它归哪道门 —— `_chk-gate-rules.mjs` 会**枚举磁盘**逐条核对（少声明一本就报红）⇒ 以后新增手册**必须先决定它的门**，不许悄悄裸奔。路径约定：`n2v/xxx` = n2v 的 stages/xxx；`stv/xxx` = stv 的 stages/xxx；其他相对 `roots.exp`。",
+   "statusMeaning": {
+    "branch": "门④ 动作触发：写它的产物前必须先读它（须有 maps 条目对应，机检）",
+    "read": "读侧拦：整篇读它会被 context 门拦一次（须命中 namePatterns/heavyNames，机检）",
+    "receipt": "回执门禁：`_chk-skills-read.mjs` 按行数回执要求通读（须在 .skills-read.json 里，机检）",
+    "other": "由别的门覆盖（写明是哪道）",
+    "noTrigger": "**没有机械触发点**：必须写清为什么（否则报红）"
+   },
+   "items": [
+    {
+     "f": "n2v/01-intake-read.md",
+     "s": "branch"
+    },
+    {
+     "f": "n2v/02-assets.md",
+     "s": "branch"
+    },
+    {
+     "f": "n2v/03-episodes.md",
+     "s": "branch"
+    },
+    {
+     "f": "n2v/04-to-production.md",
+     "s": "branch"
+    },
+    {
+     "f": "n2v/05-publish-feedback.md",
+     "s": "branch"
+    },
+    {
+     "f": "n2v/06-workbench-handoff.md",
+     "s": "branch"
+    },
+    {
+     "f": "n2v/07-confirm-panel.md",
+     "s": "noTrigger",
+     "why": "面板用法是给人看的便利映射，不是坑；拦 confirm_submit 会**打断人机交付流程**（面板是提交给你看的东西）—— 风险大于收益，故意不拦"
+    },
+    {
+     "f": "n2v/08-tools-and-appendices.md",
+     "s": "noTrigger",
+     "why": "速查册（自带工具/平台链接/产物清单）。产物清单那部分已由 `_chk-n2v-spec.mjs` 逐项机检覆盖（形态①）"
+    },
+    {
+     "f": "stv/01-input-collect.md",
+     "s": "branch"
+    },
+    {
+     "f": "stv/02-storyboard.md",
+     "s": "branch"
+    },
+    {
+     "f": "stv/03-consistency.md",
+     "s": "branch"
+    },
+    {
+     "f": "stv/04-frames.md",
+     "s": "branch"
+    },
+    {
+     "f": "stv/05-video.md",
+     "s": "branch"
+    },
+    {
+     "f": "stv/06-deliver.md",
+     "s": "branch"
+    },
+    {
+     "f": "stv/07-experience.md",
+     "s": "noTrigger",
+     "why": "只用于 **stv 自有项目**写经验；本项目经验写法归 n2v 06-workbench-handoff（已挂门）"
+    },
+    {
+     "f": "stv/08-handoff.md",
+     "s": "noTrigger",
+     "why": "本项目交接单已由 n2v 06 ＋ 经验 pipeline-accounts 两册管；再挂第三册收益低、会拉长每次交接要读的清单"
+    },
+    {
+     "f": "stv/09-confirm-panel.md",
+     "s": "noTrigger",
+     "why": "同 n2v/07：面板是给人看的流程，拦它会打断交付"
+    },
+    {
+     "f": "stv/10-tools-and-cost.md",
+     "s": "other",
+     "why": "成本控制的**机械层**已由门① dispatch（派子代理前的 9 条硬锚点＋四问）覆盖；这一册是细则"
+    },
+    {
+     "f": "stv/11-faq.md",
+     "s": "noTrigger",
+     "why": "疑难速查册，没有「做某件事之前必须读」的动作触发点"
+    },
+    {
+     "f": "exp/by-scene/_reference.md",
+     "s": "noTrigger",
+     "why": "模型路径/服务命令速查，属「要用时查」而不是「做前必读」；且只有 4.8KB，整篇读也不触发 context 门"
+    },
+    {
+     "f": "exp/by-scene/anima-image.md",
+     "s": "branch"
+    },
+    {
+     "f": "exp/by-scene/ffmpeg-assemble.md",
+     "s": "branch"
+    },
+    {
+     "f": "exp/by-scene/h3-video.md",
+     "s": "branch"
+    },
+    {
+     "f": "exp/by-scene/handwritten-data.md",
+     "s": "branch"
+    },
+    {
+     "f": "exp/by-scene/pipeline-accounts.md",
+     "s": "branch"
+    },
+    {
+     "f": "exp/MAINTENANCE.md",
+     "s": "branch"
+    },
+    {
+     "f": "exp/n2v-experience.md",
+     "s": "receipt"
+    },
+    {
+     "f": "exp/stv-experience.md",
+     "s": "receipt"
+    },
+    {
+     "f": "exp/user-profile.md",
+     "s": "receipt"
+    },
+    {
+     "f": "exp/stv-experience-full-20260911.md",
+     "s": "read"
+    },
+    {
+     "f": "proj/experience/07-n2v-project.md",
+     "s": "read",
+     "why": "**项目经验（71.8KB）**：读侧由 `heavyNames` 的 `^\\d{2}-n2v-project\\.md$` 拦整篇读；写侧由 branch 映射（`/n2v-projects/<项目>/experience/` → n2v:workbench-handoff）管 —— 两侧都有门，只是主判据在读侧"
+    },
+    {
+     "f": "exp/by-scene/encoding-paths.md",
+     "s": "branch"
+    },
+    {
+     "f": "exp/by-scene/gpu-coordination.md",
+     "s": "other",
+     "why": "由专门的 GPU 独占门禁覆盖（规则 122 的落地：`node _chk-gpu-owner.mjs` 在提交 GPU 任务前机检\"当前有没有别的驱动在跑\"）——它的触发点是\"要提交 GPU 任务\"这个**行为**，不是某个文件路径，所以挂 pathMatch 反而会误报"
+    },
+    {
+     "f": "exp/by-scene/gates-and-wiring.md",
+     "s": "noTrigger",
+     "why": "讲的是\"门禁/接线自身\"的工程纪律（脚本按源码顺序求值、同名分册会互相覆盖、建了门禁要证它在跑），没有可匹配的产物路径 —— 它是**写门禁的人**才需要的册子，不是某个产物动作的前置阅读"
+    },
+    {
+     "f": "exp/SYSTEM-REVIEW-2026-10-07.md",
+     "s": "noTrigger",
+     "why": "这是一份**体检报告/重构提案**，不是按动作取用的分册 —— 它没有「做某件事之前必须读我」的触发时刻（没人会\"在做某件事之前\"需要一份体系审计）。它给出的每条结论在落地时会分别改写进对应分册或 rules.json，届时按各自的门覆盖。"
+    }
+   ]
+  }
+ },
+ "tplGuards": {
+  "note": "⑤ 模板门（2026-09-13 gen28 新增）：**写 ComfyUI 工作流之前必须先读本机官方模板**。判据＝「你在工作流文件上动刀」＋「没有任何读证据」⇒ 拦一次。读证据三选一：① 本会话读过 comfyui_workflow_templates_json/templates/ 下的文件 ② 文件里写了 _sourceTemplate: '<官方模板文件名>' ③ 文件里写了 _customWorkflow: '<非官方、为什么自定义>'。证据写在**你正在写的那个文件里** ⇒ 同一会话第二次改它就自动放行，不至于反复拦。⚠️ 这是本项目**同一个病的第三次**（经验 95 → 04-frames 册第 0 步 → 经验 127），前两次都只写进文档、靠记性，所以这次焊成门。",
+  "enabled": true,
+  "workflowAnchor": "(class_type\\s*:|widgets_values|\"nodes\"\\s*:\\s*\\[)",
+  "templateDirMark": "comfyui_workflow_templates_json/templates/",
+  "sourceFieldMark": "_sourceTemplate",
+  "customFieldMark": "_customWorkflow",
+  "items": [
+   {
+    "id": "workflow-build-before-template",
+    "title": "手搓 ComfyUI 工作流（写 workflow JSON / .mjs 建图脚本）之前没读本机官方模板",
+    "rule": "经验 95 / 04-frames 册第 0 步 / 经验 127",
+    "source": "by-scene/anima-image.md（第 95 条）｜ by-scene/h3-video.md（第 127 条）｜ skills/script-to-video/stages/04-frames.md（第 0 步）",
+    "verified": "2026-09-13 gen28 本会话实测采集：① 官方模板就在本机 —— `D:/dsh/ComfyUI/venv/Lib/site-packages/comfyui_workflow_templates_json/templates/` 里有 image_flux2_klein_9b_kv_image_edit.json / video_minimax_h3_r2v.json 等 40+ 份；② 手搓脚本的机器特征实测存在且**零误报**：D:/dsh 下 flux2-*.mjs 每个含 `class_type` 16~31 处、`widgets_values` 0 处（API 格式），而官方 UI 模板 json 是 `nodes[] + widgets_values`（两种格式分开锚定）；③ 官方 video_minimax_h3_r2v.json 的 MarkdownNote 原文写着 ref2va 用 `minimax_h3_ref2va_pruned_int8_convrot.safetensors`（与 fl2va **不是同一套权重**）—— 不读它就会重犯经验 127 那次「实测了但权重用错」的错。",
+    "why": "本机 **ComfyUI 自带官方工作流模板**（含每套模型该用哪个权重、节点怎么接线、tag 顺序），而 agent 的默认行为是凭记忆拼图：经验 95 记的代价是「自己拼＝两轮失败 + 约 40 分钟 GPU；读官方模板＝一次工具调用」。同一个病已被记过三次（95 → 04-frames 第 0 步 → 127），**只写文档已经失败两次**。",
+    "fix": "按顺序做两步，然后原样重发：\n  ① **先读官方模板**（一个工具调用，就在盘上；一次读不完就分册读）：\n     ls D:/dsh/ComfyUI/venv/Lib/site-packages/comfyui_workflow_templates_json/templates/ | grep -iE 'flux2|h3|klein'\n     常用三份：`image_flux2_klein_9b_kv_image_edit.json`（图像编辑｜4 步 + CFG1 + ConditioningZeroOut）、`image_flux2_klein_text_to_image.json`（文生图）、`video_minimax_h3_r2v.json`（H3 参考生视频｜**唯一完整展开的 23 节点图**）。\n     ⚠️ **本机没有 `video_minimax_h3_flf2v.json`** —— H3 这套模板里没有「首尾帧版」，只有 i2v（9 节点子图封装）/ r2v / t2v；要做首尾帧锚定走 `MiniMaxH3AddGuide` 节点（本机节点表里已注册）。\n  ② **在工作流文件里声明来源**（二选一，写在哪都行，只要在你正在写的那个文件里）：\n     `_sourceTemplate: \"video_minimax_h3_r2v.json\"` —— 抄的哪份官方模板；\n     `_customWorkflow: \"<为什么官方模板不够用>\"` —— 确实要自建时的理由（≥4 字）。\n  ③ **权重口径照模板**：H3 参考/音色链路必须用模板 MarkdownNote 指名的 ref2va 权重（`minimax_h3_ref2va_pruned_int8_convrot.safetensors`），别拿 fl2va 的跑（经验 127 的根因）。",
+    "tools": [
+     "write",
+     "edit",
+     "pwsh"
+    ],
+    "pathMatch": "\\.(json|mjs)$",
+    "match": "(class_type\\s*:|widgets_values|\"nodes\"\\s*:\\s*\\[)",
+    "tplGuard": "workflow-build-before-template"
+   }
+  ]
+ },
+ "pitfalls": [
+  {
+   "id": "ps1-no-bom-nonascii",
+   "title": "写 .ps1：编辑器工具写的是 UTF-8 **无 BOM**，只要含中文就是必崩脚本",
+   "rule": "39",
+   "source": "by-scene/handwritten-data.md（第 39 条：.ps1 要么带 BOM、要么纯 ASCII）",
+   "verified": "2026-09-13 本会话实测：同内容无 BOM ⇒ PS 5.1 报 The string is missing the terminator 且 exit=1；改成带 BOM ⇒ 正常输出 exit=0。根因：本机**没有 pwsh**，harness 的 shell 就是 Windows PowerShell 5.1（$PSVersionTable = 5.1.26100.9444 Desktop），它把无 BOM 的 UTF-8 当 GBK 读。",
+   "tools": [
+    "write",
+    "edit"
+   ],
+   "pathMatch": "\\.ps1$",
+   "textMatch": "[^\\x00-\\x7F]",
+   "why": "中文注释/字符串的 UTF-8 字节被当成 GBK 解释 ⇒ 多字节序列会吃掉引号或括号 ⇒ 整个脚本解析失败，而且报错位置**指不到真凶**。",
+   "fix": "二选一：① .ps1 写成**纯 ASCII**（推荐，项目硬规则）；② 确实要中文 ⇒ 用 .NET 显式写带 BOM 的 UTF-8：用 System.Text.UTF8Encoding 的 true 重载配合 [System.IO.File]::WriteAllText。⚠️ 编辑器写文件工具**写不出 BOM**，所以含中文的 .ps1 不能用它写。"
+  },
+  {
+   "id": "bom-set-content",
+   "title": "pwsh 里 Set-Content -Encoding UTF8 ／ Add-Content -Encoding UTF8 会写出 BOM",
+   "rule": "101",
+   "source": "by-scene/encoding-paths.md（第 101 条）（2026-09-23 按 MAINTENANCE §6 从 handwritten-data.md 逐字拆出）",
+   "verified": "2026-09-13 本会话实测：向 Set-Content -Encoding UTF8 喂一个 JSON 字符串 ⇒ 产物前 3 字节 EF BB BF（带 BOM）。本机是 PS 5.1，**不是** pwsh 7（PS 7 的 -Encoding UTF8 才无 BOM）—— 这正是「以为在 7 上、却反复踩」的根因。",
+   "tools": [
+    "pwsh"
+   ],
+   "match": "(?:Set|Add)-Content[^\\r\\n]*-Encoding\\s+UTF8",
+   "notMatch": "Write-Output|Write-Host|^\\s*#|\\'[^\\r\\n]*Set-Content",
+   "gateNote": "⚠️ notMatch（2026-09-13 gen28 实测补）：只挡**真的执行**该写法；排除「在文案/注释/测试用例里引用它」的上下文。判据来源：本会话同一条坑 10 分钟内连拦 2 次，第二次是我把**测试用例文本**写进命令行做规则审计 ⇒ 用户会把它当噪音（经验 91：误报多的门禁会被学会忽略）。",
+   "why": "Node 的 JSON.parse **不容忍 BOM** ⇒ 报 SyntaxError: Unexpected token，而文件看着完全正常（报错里那个看不见的字符就是 BOM）。",
+   "fix": "写 JSON/文本一律用**编辑器的写文件工具**（实测无 BOM）；必须在 shell 里写时用：[System.IO.File]::WriteAllText 配合 New-Object System.Text.UTF8Encoding $false。"
+  },
+  {
+   "id": "python-inline-nonascii",
+   "title": "python -c 里带中文/emoji 会乱码甚至直接崩",
+   "rule": "66-b",
+   "source": "by-scene/handwritten-data.md（第 66-b 条：python 打 emoji）",
+   "verified": "2026-09-13 本会话实测（本机 PS 5.1 控制台代码页）：① python -c 打印中文 ⇒ 输出一串问号乱码；② 先设 $env:PYTHONIOENCODING='utf-8' ⇒ 正常输出中文；③ 不设该变量而打印 emoji ⇒ UnicodeEncodeError: 'gbk' codec 直接崩。",
+   "tools": [
+    "pwsh"
+   ],
+   "allMatch": [
+    "\\bpython(\\.exe)?\\b",
+    "[^\\x00-\\x7F]"
+   ],
+   "notMatch": "PYTHONIOENCODING",
+   "why": "Windows 下 Python stdout 默认走 **GBK 代码页**：中文变乱码、GBK 装不下的字符（emoji/生僻字）直接抛 UnicodeEncodeError ⇒ 子进程整个崩，而**外层只看到命令失败，真原因被自己的输出编码吃掉**。",
+   "fix": "跑 python 前先设 $env:PYTHONIOENCODING='utf-8'（或写成 PYTHONIOENCODING=utf-8 python ...）；中文/emoji 多时**写成 .py 文件再跑**，别用 -c 内联；同时把 stderr 收走（2>&1）免得告警刷屏淹没结论。"
+  },
+  {
+   "id": "getcontent-count",
+   "title": "Get-Content 的 .Count 数行数会**严重少算**（含 emoji/PUA 的文件尤甚）",
+   "rule": "gen17 踩坑（交接单第九节）",
+   "source": "00-HANDOFF.md 第九节 · gen17 踩坑",
+   "verified": "2026-09-13 本会话实测：对 n2v 的 SKILL.md，(Get-Content $f).Count = **100**，而用 .NET 读全文数换行 = **183**（少算 45%）。用错口径下结论 ⇒ 会误判「文件被截断」，进而去修一个不存在的问题。",
+   "tools": [
+    "pwsh"
+   ],
+   "allMatch": [
+    "Get-Content",
+    "\\.Count"
+   ],
+   "notMatch": "Write-Output[^\\r\\n]*[\\\"']?[^\\r\\n]*|^\\s*#",
+   "gateNote": "⚠️ notMatch（2026-09-13 gen28 实测补的两条假阳性修法）：只匹配**真的在读文件并取属性**的形态；把「文案里出现 .Count 片段」放行。判据来源：本会话被拦时命令里根本没有取属性的动作，只是在打印「命中文件N」这类文案 ⇒ 无辜中断一次。宁窄勿宽（MAINTENANCE §3.6-2）。",
+   "why": "PS 5.1 的 Get-Content 对无 BOM 的 UTF-8 按 ANSI/GBK 解码，多字节字符会破坏它的行切分；**数字看起来很正常，所以没人怀疑**。",
+   "fix": "先用 [System.IO.File]::ReadAllText($p) 拿到全文，再数其中的换行符个数；或干脆用 node/python 数（本项目 _chk-*.mjs 就是用 node 数的，口径与 read 工具一致）。"
+  },
+  {
+   "id": "recurse-dump",
+   "title": "目录树 dump 直接进主会话（加了 -Recurse 又用 Format-Table/List 且不落盘）",
+   "rule": "硬锚点 6（长任务只回摘要）",
+   "source": "SKILL.md「🚨 省 token 硬锚点」第 6 条 + 第 8 条健康线",
+   "verified": "本项目口径（硬锚点 6 原文）：**禁止**整页输出/长 tail/目录树 dump；输出重定向落盘（> out.log 2>&1），主会话只留「路径 + 一句话结果」。",
+   "tools": [
+    "pwsh"
+   ],
+   "allMatch": [
+    "-Recurse",
+    "Format-(Table|List)"
+   ],
+   "notMatch": ">|-OutFile|Out-File",
+   "why": "递归枚举 + 格式化输出会把成百上千行进上下文，一次就吃掉本步工作集的一大块（硬锚点 8：每步输入 ≤80k）。",
+   "fix": "重定向落盘再挑：先 Get-ChildItem -Recurse ... > out.log 2>&1，再用 Select-String 或 Select-Object -First N 只看你要的几行；或直接写成脚本、只回「路径 + 一句话结果」。"
+  },
+  {
+   "id": "url-pathname-encoding",
+   "title": "用 new URL(import.meta.url).pathname 当路径 ⇒ 中文/空格路径被百分号编码，产物落进**不存在的假目录**",
+   "rule": "40",
+   "source": "by-scene/handwritten-data.md（第 40 条）",
+   "verified": "2026-09-13 本会话实测：new URL('file:///D:/dsh/n2v-projects/高武万族我在模拟中飞升未来/x.mjs').pathname ⇒ /D:/dsh/n2v-projects/%E9%AB%98%E6%AD%A6...（中文全变百分号）；拿它当路径（fs.existsSync）= **false**，即写进一个不存在的目录。正解 fileURLToPath 返回真实中文路径。",
+   "tools": [
+    "write",
+    "edit"
+   ],
+   "match": "new\\s+URL\\s*\\(\\s*import\\.meta\\.url\\s*\\)\\s*\\.pathname",
+   "why": "脚本**不报错**，只是安静地把产物写进假目录（「文件明明写成功了却找不到」）—— 中文/空格路径必踩，且极难怀疑到这一行。",
+   "fix": "用 import { fileURLToPath } from 'node:url' 配合 path.dirname(fileURLToPath(import.meta.url))。一般规律：凡「路径经过一次编码/转义再落盘」的地方，都要回头 existsSync 验一次真实路径。"
+  },
+  {
+   "id": "cmd-must-be-crlf-ascii",
+   "title": "写 .cmd：必须 **CRLF + 纯 ASCII**（LF-only 会让批处理在错位偏移处重读自身）",
+   "rule": "39",
+   "source": "by-scene/handwritten-data.md（第 39 条第 ① 项）",
+   "verified": "经验第 39 条原记录（**本代未复测** —— 复测要真的跑一个坏 .cmd 去观察 cmd.exe 重读自身，风险与收益不成比例）。同源已实证：编辑器的写文件工具产出的是 LF + UTF-8 无 BOM。",
+   "tools": [
+    "write",
+    "edit"
+   ],
+   "pathMatch": "\\.cmd$",
+   "match": "([^\\x00-\\x7F])|([^\\r]\\n)",
+   "why": "cmd.exe 对行尾/编码比 PowerShell 更挑：**LF-only 会在错位偏移处重读自身**，含非 ASCII 还会因代码页乱码 —— 两种都是「看着没问题、跑起来诡异」。",
+   "fix": "① .cmd 只写**纯 ASCII**；② 行尾必须是 **CRLF**（编辑器工具默认 LF ⇒ 写完用 .NET 重写一次，把 LF 换成 CRLF）；③ 复杂逻辑宁愿写 .ps1（纯 ASCII）或 .mjs。",
+   "gateNote": "只看 .cmd；.ps1 由 ps1-no-bom-nonascii 那条管。"
+  },
+  {
+   "id": "stop-process-selfmatch",
+   "title": "Stop-Process 自匹配自杀：用 CommandLine -match 找进程时，**调用方自己的命令行也含该关键词**",
+   "rule": "39",
+   "source": "by-scene/handwritten-data.md（第 39 条第 ③ 项）",
+   "verified": "经验第 39 条原记录（连犯两次，实测退出码 **4294967295**；**本代未复测** —— 复测会真的杀进程，风险不值得）。同源事实：本 harness 每个 shell 命令行都带 -Command。",
+   "tools": [
+    "pwsh"
+   ],
+   "allMatch": [
+    "Stop-Process",
+    "CommandLine"
+   ],
+   "notMatch": "-notmatch",
+   "why": "用 CommandLine -match 关键词找进程时，**调用方自己的命令行也含该关键词** ⇒ 会把自己杀掉（退出码 4294967295），而且现场看不到任何「我杀了自己」的提示。",
+   "fix": "匹配条件加上调用方排除：再加一条 -and $_.CommandLine -notmatch '\\-Command'（DSH 每个 shell 命令行都带 -Command）；或用 -Id 精确指定，别按关键词扫。"
+  },
+  {
+   "id": "vid-batch-timeout",
+   "title": "跑 _vid-batch.mjs 没设 VID_TIMEOUT_S ⇒ 客户端 30 分钟就报 FAIL，而**服务端其实还在跑**",
+   "rule": "81",
+   "source": "by-scene/h3-video.md（第 81 条）",
+   "verified": "经验第 81 条原记录（**本代未复测** —— 复测要真跑满 30 分钟 GPU）。但判据在**源码层就能核**：脚本里写着 TIMEOUT_MS = (Number(process.env.VID_TIMEOUT_S) || 1800) * 1000，默认 1800s。",
+   "tools": [
+    "pwsh"
+   ],
+   "allMatch": [
+    "_vid-batch"
+   ],
+   "notMatch": "VID_TIMEOUT_S",
+   "why": "1216×672 的 H3 实测 120~180s GPU / 每秒成片 ⇒ 一条 10 秒镜头就要 20~30 分钟，**加上模型加载必然越过 30 分钟** ⇒ 客户端报 FAIL 而服务端还在跑 —— 会被误判成「任务失败」去重试，白烧 GPU。",
+   "fix": "起驱动前先设：$env:VID_TIMEOUT_S = \"10800\"（3h；工坊侧上限 4h）。判据（规则 58）：报错带「客户端等待超过 Ns」= 客户端侧（看这个 env 设对没）；带「请检查 8188 窗口日志」= 工坊侧。"
+  },
+  {
+   "id": "comfy-double-instance",
+   "title": "ComfyUI 双实例抢 8188（两个 python 同时监听，GPU 抖动、任务永远跑不完）",
+   "rule": "gen28 现场实测（本会话 09-13 21:5x 亲历）｜ 同源经验：stv-experience「ComfyUI 双实例卡死（2026-08-21 深夜 H3 全量）」",
+   "source": "stv-experience.md（场景：ComfyUI 双实例卡死）",
+   "verified": "2026-09-13 gen28 本会话实测：① `Get-CimInstance Win32_Process | Where CommandLine -like '*ComfyUI*main.py*'` 返回 **2 个实例**（venv\\Scripts\\python.exe 21432 ＋ 系统 Python312 1988），GPU 显示 73% 占用但 `/queue` 是 running=0 pending=0（=空转抖动）；② 按 PID 精确 kill 两个后用 venv python 单实例重启 ⇒ `vram_free` 15172MB、`/system_stats` READY；③ 本机现成脚本 `D:\\dsh\\comfy-restart.ps1` **未能收干净**（跑完仍是 2 个实例）⇒ 别假设那条命令有效，要复核实例数。",
+   "why": "两个 ComfyUI 同时监听 8188 会让 GPU 在两个进程间抖动：任务能提交、不报错、但**永远跑不完**（经验原文：跑到中途卡死、interrupt 无效、history 无记录）。最坏的是它**看起来像模型或提示词的问题**，会把整晚的生成时间烧在错的地方。",
+   "fix": "跑任何大任务之前先数实例，多于 1 就按 PID 收干净再起单实例：\n  ① 数实例：`Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*ComfyUI*main.py*' -and $_.Name -match 'python' } | Select-Object ProcessId,CommandLine`\n  ② **按 PID 精确 kill**（不要按关键词扫 —— 那是规则 39 的自杀坑）：`Stop-Process -Id <pid1>,<pid2> -Force`\n  ③ 起单实例（venv python，带 sage attention）：`Start-Process -FilePath 'D:\\dsh\\ComfyUI\\venv\\Scripts\\python.exe' -ArgumentList 'D:\\dsh\\ComfyUI\\main.py','--listen','127.0.0.1','--port','8188','--use-sage-attention' -WindowStyle Hidden`\n  ④ 复核：`Invoke-WebRequest http://127.0.0.1:8188/system_stats` 能返回 `vram_free` 才算就绪；再数一次实例数应为 1。\n  ⚠️ 顺带：`D:\\dsh\\comfy-restart.ps1` 实测收不干净，别只看它的退出码。",
+   "tools": [
+    "pwsh"
+   ],
+   "allMatch": [
+    "8188",
+    "Stop-Process|Start-Process"
+   ],
+   "warnOnly": true,
+   "gateNote": "⚠️ gen28 自纠了两处：① 初版 match 写成裸端口号太宽（任何提到该端口的命令都会中）⇒ 改成 allMatch（须同时出现端口与起停进程的动作）；② 标 warnOnly: true —— 这是**现场提醒类**规则（纪律：跑大任务前先数实例），不是「正在踩的坑」，**不该 deny 一个好命令**。插件侧对 warnOnly 只打日志不拦（见 gate-v5.js 门③）。"
+  },
+  {
+   "id": "ffmpeg-volume-compound",
+   "title": "ffmpeg volume 滤镜的**复合表达式会静默失效**（`1-(…)` 整体取反 / `not(…)` 都在禁用名单里）",
+   "rule": "69",
+   "source": "by-scene/ffmpeg-assemble.md（第 69 条）",
+   "verified": "经验第 69 条原记录（**两代人都栽在这**；本代未复测，但册子里已写明定量法：喂 0dB 粉噪 + volume='<expr>':eval=frame ⇒ 输出电平就是 gain）。",
+   "why": "实测 ❌ if(gt(t,a),0,1)（**反了**：前有声后静音）、1-(lt(t,b)-lte(t,a))（**整条静音**）、not(between(…))、多窗口用 +/* 拼接 —— 全是**不报错、只是结果不对**（最难查的一类）。",
+   "fix": "只用单层比较或一层嵌套 if：区间写 `if(gte(t,a),if(lte(t,b),1,0),0)`；「大于 a」写 `if(lte(t,a),0,1)`；**不要**写 1-(…) 整体取反、**不要** not(between(…))、**不要**把多个窗口拼成一个表达式。更稳的是根本不用表达式：能靠 -itsoffset / atrim / adelay / enable= 结构性表达的，一律结构性做。",
+   "tools": [
+    "pwsh"
+   ],
+   "allMatch": [
+    "volume=",
+    "eval=frame"
+   ],
+   "match": "1-\\(|not\\(",
+   "notMatch": "Write-Output|Write-Host|^\\s*#",
+   "gateNote": "⚠️ notMatch 同另两条（gen28）；本条的**真实漏拦**（表达式写法不带 eval=frame）见 09-13 的审计记录，属已知边界。"
+  }
+ ],
+ "notGateable": {
+  "note": "🔶 **故意不做成门控**的已录坑（列出来是为了**防止误以为全覆盖**）—— 它们要么要人眼看图/听声，要么要真打接口，要么是「写门禁时的判据」而非命令文本。这些仍靠分册必读 + 专门门禁（`_chk-*.mjs`）兜。",
+  "items": [
+   {
+    "rule": "36",
+    "what": "DSH 升级后自研 RPC 客户端静默变瞎",
+    "why": "要真打接口才知道契约变了（401 / 404 / 200 而 ok:false）；已有升级后先验契约的纪律"
+   },
+   {
+    "rule": "68",
+    "what": "换代/交接的幂等闸门（过期快照切换）",
+    "why": "是代码设计问题，不是命令文本；判据要求拿一个过期的 expectGen 打一次看是否回 skipped"
+   },
+   {
+    "rule": "74",
+    "what": "音乐检测五判据 / 幻觉 BGM",
+    "why": "要听音频、要在校准样本上验 _music-probe.py"
+   },
+   {
+    "rule": "77",
+    "what": "花钱的输入（首帧/尾帧）必须人眼先看",
+    "why": "判据是把图打开看，机器代替不了"
+   },
+   {
+    "rule": "78 / 79",
+    "what": "LLLite 构图先验（攻击动作左右对调 / 强空间指令把两人合并）",
+    "why": "要出图才知道；已有首尾帧并排对比图的做法"
+   },
+   {
+    "rule": "75 / 80 / 82",
+    "what": "台词归属与字幕以原著为准",
+    "why": "已有专门门禁 `_chk-attribution.mjs`（四方互校），不在命令层重复造"
+   },
+   {
+    "rule": "91",
+    "what": "门禁自身比对口径错 ⇒ 永远修不掉的假红",
+    "why": "是写门禁时的判据，不是某次工具调用的属性"
+   },
+   {
+    "rule": "元规则9",
+    "what": "用户的原始要求必须逐字带下去（交接单「零、用户原始要求」＋每个环节逐条对照）",
+    "why": "判据是\"人有没有照着做\"（要在写提示词/选参考图/贴音轨这些动作上逐条对照），无法从命令文本或产物里机检；已有两处实证是\"要求没跟着走\"（规格写 DJ 版却贴纯享版、项目名叫合唱版而提示词里没有\"合唱\"）"
+   }
+  ]
+ }
+}

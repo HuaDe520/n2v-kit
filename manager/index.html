@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>n2v / s2v 工具管理器</title>
+<style>
+  :root{--bg:#0f1115;--panel:#161a22;--line:#262d3a;--tx:#e6e9f0;--tx2:#9aa4b6;--ok:#3fb950;--bad:#f85149;--warn:#d29922;--acc:#58a6ff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 22px;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(15,17,21,.92);backdrop-filter:blur(6px);z-index:5}
+  h1{font-size:16px;margin:0;font-weight:600}
+  h1 small{color:var(--tx2);font-weight:400;margin-left:8px}
+  .bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  button{background:#1f2632;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:6px 11px;cursor:pointer;font:inherit}
+  button:hover{border-color:var(--acc)}
+  button.primary{background:#1f6feb;border-color:#1f6feb}
+  button.danger{color:#ffb4ad}
+  main{padding:18px 22px 40px;max-width:1200px;margin:0 auto}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .card h2{font-size:14px;margin:0 0 2px}
+  .desc{color:var(--tx2);font-size:12px;margin-bottom:10px}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+  .chip{font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--tx2)}
+  .chip.UP{color:var(--ok);border-color:rgba(63,185,80,.4);background:rgba(63,185,80,.08)}
+  .chip.HUNG{color:var(--warn);border-color:rgba(210,153,34,.4);background:rgba(210,153,34,.08)}
+  .chip.DOWN{color:var(--bad);border-color:rgba(248,81,73,.4);background:rgba(248,81,73,.08)}
+  .mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--tx2)}
+  section{margin-top:22px}
+  section h2{font-size:14px;margin:0 0 8px}
+  pre{background:#0b0d12;border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto;max-height:320px;font:12px/1.55 ui-monospace,Consolas,monospace;color:#c9d1d9;white-space:pre-wrap}
+  .hint{color:var(--tx2);font-size:12px}
+  .err{color:var(--bad)}
+</style>
+</head>
+<body>
+<header>
+  <h1>n2v / s2v 工具管理器 <small>127.0.0.1:8890</small></h1>
+  <div class="bar">
+    <span class="hint" id="ts">—</span>
+    <button onclick="refresh()">刷新</button>
+    <button class="primary" onclick="syncNow()">同步体检</button>
+    <button onclick="pluginsNow()">插件体检</button>
+    <button onclick="shortcuts()">修复快捷方式</button>
+  </div>
+</header>
+<main>
+  <div class="grid" id="cards"></div>
+  <section>
+    <h2>同步 / 体检输出</h2>
+    <pre id="out">点「同步体检」查看 skills / chain / plugins / experience 的漂移。</pre>
+  </section>
+  <section>
+    <h2>日志</h2>
+    <div class="bar">
+      <select id="logsel" style="background:#1f2632;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:6px 10px">
+        <option value="workbench">workbench</option>
+        <option value="workshop">workshop</option>
+        <option value="comfy">comfy</option>
+        <option value="manager">manager</option>
+        <option value="monitor">monitor</option>
+        <option value="comfywatch">comfywatch</option>
+      </select>
+      <button onclick="loadLog()">读取</button>
+      <span class="hint">最近 80 行</span>
+    </div>
+    <pre id="log">—</pre>
+  </section>
+</main>
+<script>
+const META = {
+  workbench: { label: 'n2v 工作台', url: 'http://127.0.0.1:8898/', desc: '小说改编：书架 / 资产 / 分集 / 确认面板' },
+  workshop:  { label: 's2v 工坊',  url: 'http://127.0.0.1:8899/', desc: '剧本生视频：分镜 / 首尾帧 / 视频 / 配音' },
+  comfy:     { label: 'ComfyUI',   url: 'http://127.0.0.1:8188/', desc: '本机出图 / 出视频后端' },
+  monitor:   { label: '健康轮询',  url: '', desc: 'kit.mjs watch --loop' },
+  watchdog:  { label: '续跑看门狗', url: '', desc: 'watch-batches.mjs --no-heal：只续跑，不拉 ComfyUI' },
+  comfywatch:{ label: '服务看护',  url: '', desc: 'watch-services.mjs：ComfyUI/工坊自愈，不续跑' },
+  manager:   { label: '管理器',    url: 'http://127.0.0.1:8890/', desc: '本页' },
+};
+let busy = false;
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+
+async function refresh() {
+  if (busy) return;
+  try {
+    const r = await fetch('/api/state', { cache: 'no-store' });
+    const j = await r.json();
+    const box = document.getElementById('cards');
+    box.innerHTML = '';
+    for (const s of (j.services || [])) {
+      const meta = META[s.name] || { label: s.name, url: '', desc: s.desc || '' };
+      const card = el('div', 'card');
+      const h = el('h2', '', meta.label); card.appendChild(h);
+      card.appendChild(el('div', 'desc', meta.desc));
+      const row = el('div', 'row');
+      row.appendChild(el('span', 'chip ' + s.verdict, s.verdict));
+      row.appendChild(el('span', 'chip', 'port ' + (s.port || '-')));
+      row.appendChild(el('span', 'mono', s.pid ? ('pid ' + s.pid) : 'pid -'));
+      card.appendChild(row);
+      const bar = el('div', 'bar');
+      const add = (text, fn, cls) => { const b = el('button', cls || '', text); b.onclick = fn; bar.appendChild(b); };
+      if (meta.url) add('打开', () => act('open', s.name), 'primary');
+      if (s.name !== 'manager') {
+        add('启动', () => act('start', s.name));
+        add('停止', () => act('stop', s.name), 'danger');
+      }
+      card.appendChild(bar);
+      box.appendChild(card);
+    }
+    document.getElementById('ts').textContent = new Date().toLocaleTimeString('zh-CN');
+  } catch (e) {
+    document.getElementById('ts').textContent = '状态读取失败：' + e.message;
+  }
+}
+
+async function act(action, name) {
+  if (busy) return;
+  busy = true;
+  try {
+    const r = await fetch('/api/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, name }) });
+    const j = await r.json();
+    document.getElementById('out').textContent = `$ kit.mjs ${action} ${name}\n` + (j.out || j.error || '');
+  } finally { busy = false; refresh(); }
+}
+
+async function syncNow() {
+  document.getElementById('out').textContent = '同步体检中…（只读，不改文件）';
+  const r = await fetch('/api/sync', { cache: 'no-store' });
+  const j = await r.json();
+  document.getElementById('out').textContent = (j.ok ? '✅ 一致\n\n' : '⚠️ 有漂移\n\n') + (j.out || '');
+}
+
+async function shortcuts() {
+  const r = await fetch('/api/shortcuts', { cache: 'no-store' });
+  const j = await r.json();
+  document.getElementById('out').textContent = j.out || '';
+}
+
+async function pluginsNow() {
+  document.getElementById('out').textContent = '插件体检中…（source / bundle / active 三处哈希）';
+  const r = await fetch('/api/plugins', { cache: 'no-store' });
+  const j = await r.json();
+  if (!j.ok) { document.getElementById('out').textContent = j.out || '插件体检失败'; return; }
+  const bad = (j.files || []).filter((f) => !f.ok);
+  const stale = j.stale || [];
+  let t = `插件文件 ${j.files.length} 个 · 漂移 ${bad.length} · 待归档 ${stale.length}\n`;
+  if (bad.length) t += '\nDRIFT:\n' + bad.map((f) => `  ${f.rel}  bundle=${f.bundle || 'MISSING'} active=${f.active || 'MISSING'}`).join('\n') + '\n';
+  if (stale.length) t += '\nSTALE:\n' + stale.map((s) => `  ${s.where}: ${s.rel}`).join('\n') + '\n';
+  if (!bad.length && !stale.length) t += '\n✅ 三处一致，没有待归档文件';
+  document.getElementById('out').textContent = t;
+}
+
+async function loadLog() {
+  const name = document.getElementById('logsel').value;
+  const r = await fetch('/api/logs?name=' + encodeURIComponent(name) + '&lines=80', { cache: 'no-store' });
+  const j = await r.json();
+  document.getElementById('log').textContent = j.text || j.error || '—';
+}
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

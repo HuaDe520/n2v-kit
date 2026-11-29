@@ -1,0 +1,25 @@
+{
+  "name": "@local/n2v-tools-ui",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "n2v/s2v 工具侧栏：系统原生风格的工具管理器 + 技能宫殿（sidebar.panellist + main）。数据来自 127.0.0.1:8890 与 n2v-kit/palace。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": ["index.js", "client.js", "cordis.patch.yml", "icon.svg"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}
