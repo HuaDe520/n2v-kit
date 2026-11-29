@@ -16,10 +16,15 @@
 
 | 子插件 | 挂载路径（文件级） | 作用 |
 |---|---|---|
-| `confirm-panel` | `plugins/confirm-panel/index.js` | **确认面板静态 host**：`confirm_submit` 工具 + `/confirm3` 页面/API/图片 |
-| `confirm-panel-client` | `plugins/confirm-panel-client/lib/index.js` | **确认面板静态客户端**： composer 小面板（浏览器半边） |
-| `cost-gate` | `plugins/cost-gate/gate-v5.js` | **省 token 门控**：一道插件五道门（dispatch / context / pitfall / branch / tpl） |
-| `ask-gate` | `plugins/ask-gate/gate-v1.js` | **问询门控**：向用户提问之前拦一次 |
+| `ask-gate` | `@dsh-local/ask-gate/gate-v2.js` | **问询门控**：向用户提问之前拦一次（带统一开关守卫） |
+| `cost-gate` | `@dsh-local/cost-gate/gate-v6.js` | **省 token 门控**：dispatch / context / pitfall / branch / tpl（带统一开关守卫） |
+| `confirm-panel` | `@dsh-local/confirm-panel/index-v22.js` | **确认面板静态 host**：`confirm_submit` 工具 + `/confirm3` 页面/API/图片（带统一开关守卫） |
+| `confirm-panel-client` | `@dsh-local/confirm-panel-client` | **确认面板静态客户端**：composer 小面板（浏览器半边） |
+| `n2v-tools-ui` | `@local/n2v-tools-ui` | **工具管理器 + 技能宫殿**（原生 UI；所有开关在面板内） |
+| `n2v-tools` | `@dsh-local/n2v-tools/index-v13.js` | **agent 原生工具（11 个）+ `/handoff` 命令 + `POST /n2v/handoff` 按钮路由**：`n2v_service` / `n2v_watchdog` / `n2v_sync` / `n2v_features` / `n2v_send` / `n2v_handoff`（项目模式 + 通用会话模式） / `n2v_ctx` / `n2v_comfy` / `n2v_check` / `n2v_palace` / `n2v_prefs` |
+
+> 2026-10-19 起，6 行全部收进本 bundle；行指向 profile 的本地镜像，避开软链 realpath 解析坑。
+> 运行开关在 `n2v-kit/config/features.json`，面板内切换；关本 bundle = 全部卸载。
 
 规则数据在 `plugins/cost-gate/rules.json`（TTL 15 秒重读，**改规则不必重启**）
 与**项目根 `00-DECISIONS.md` 的 `ASK-GATE-BEGIN/END` 之间**（ask-gate）。

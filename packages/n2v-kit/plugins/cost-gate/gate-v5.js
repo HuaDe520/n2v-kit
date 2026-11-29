@@ -53,6 +53,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { featureEnabled } from 'file:///D:/dsh/n2v-kit/shared/features.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_SKILL = 'C:\\Users\\Administrator\\.agents\\skills\\novel-to-video\\SKILL.md'
@@ -655,7 +656,7 @@ export default {
 
     // ── 主流水线 ────────────────────────────────────────────────────────────────
     ctx.on('tools/pre-execute', async (exec, next) => {
-      if (disabled) return next()
+      if (disabled || !featureEnabled('costGate')) return next()
       if (exec === null || typeof exec !== 'object') return next()
       const name = String(exec.name)
 

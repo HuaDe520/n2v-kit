@@ -515,6 +515,18 @@
           "s": "noTrigger",
           "why": "形态/节奏基准与对标方法：由 _exp-for.mjs 按动作取用（不拦工具调用）；判据 ②「单条字幕 ≤2.5s」可机检，待第二次复发时升级成拼装前断言"
         },
+
+        {
+          "f": "exp/by-scene/n2v-video-read.md",
+          "s": "noTrigger",
+          "why": "读视频是**工具调用**动作（n2v_video / videoread.py）：触发点在工具描述与经验索引表，不落在某个可写产物路径上；工具层已内置字幕可信度校验与缓存，video-reads 产物由工具生成、人工不改 ⇒ 故意不设写入门"
+        },
+
+        {
+          "f": "exp/prefs-inject.md",
+          "s": "other",
+          "why": "**生成物**不是手册：由 `n2v_prefs action=inject` 从 prefs 真源重建（会话开始注入用）；内容新鲜度由 prefs 侧检查接住，人工不该改它"
+        },
         {
           "f": "pub/01-rights-source.md",
           "s": "branch"

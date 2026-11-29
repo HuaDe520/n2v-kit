@@ -31,6 +31,7 @@
 | 画面客观度量 | `_diff-bbox.mjs` / `_qa-face-bbox.py`（脸数/位置/占屏高）/ `_qa-frames.py`（门禁：背景区 ≤8、人物区 ≥25）/ `_qa-person.py` / `_qa-identity.py`（CCIP） |
 | 遮罩合身度 / 光晕体检 | `_mask-fit.mjs`（羽化带占比 **<1%**）/ `_halo-probe.mjs`（分带 Δ + ASCII 差值图）/ `_composite.mjs`（按遮罩贴回场景） |
 | 音频抽检 | `_whisper-check.py`（**用 `C:\Python314\python.exe` 跑**，venv 里没 faster_whisper）/ `_music-probe.py`（五判据配乐检测）/ `_chk-subtiming.py`（字幕对轴门禁，⚠️ 内含**手抄 `ORDER`**） |
+| **看 / 读视频（下载+转写+抓帧）** | **`n2v_video` 工具**（优先；action=read/transcript/frames/probe/list）/ CLI 兜底 `C:\Python314\python.exe D:\dsh\n2v-kit\tools\video\videoread.py`；产物在 `D:\dsh\video-reads\<id>\`；⚠️ B 站 AI 字幕会串台，工具已做覆盖度校验（不可信回退 whisper） |
 | 零依赖 PNG 工具链 | `_png.mjs`（解码/编码/羽化）—— 沙箱禁 python 时的备份路径 |
 | 火眼金睛 | `read_image`（会话模型已支持直接看图）+ `vision-skills` 技能 |
 

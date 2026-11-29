@@ -17,11 +17,14 @@
 //   ⚠️ 内嵌 JS 内禁止出现反斜杠（模板求值会把 \x 变成裸转义破坏 JS）——反斜杠用 String.fromCharCode(92)。
 //   验证：node --check + _tools/verify-page-html.cjs（求值后编译）。
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { withLockAsync } from 'file:///D:/dsh/n2v-kit/shared/state-store.mjs'
+import { featureEnabled } from 'file:///D:/dsh/n2v-kit/shared/features.mjs'
 
 const STATE_PATH = 'D:\\dsh\\output\\confirm-state.json'
 const FULL = { mode: 'danger-full-access' }
 const CT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg' }
 const STAGES = ['剧本', '分镜', '角色', '首尾帧', '视频', '配音字幕', '成片', '其他']
+const panelOn = () => featureEnabled('confirmPanel')
 const STAGE_RULES = [
   ['剧本', /剧本|改写|小说|大纲|梗概|脚本|对白/],
   ['分镜', /分镜|镜头|切镜|storyboard/i],
@@ -109,27 +112,31 @@ export default {
         }
       },
       execute: async function (args, exec) {
+        if (!panelOn()) return { ok: false, mode: 'disabled', note: '确认面板已由 n2v 统一开关关闭（工具管理器 → 插件与门控）' }
         const sid = sessionKey(exec)
-        const st = await readState()
-        const s = touch(st, sid)
-        st.seq = (st.seq || 0) + 1
-        const stage = String(args.stage || '').trim()
-        const c = { id: 'c' + st.seq, sessionId: sid, title: String(args.title || ''), question: String(args.question || ''), stage: stage || inferStage(String(args.title || '')), status: 'pending', items: [], comment: '', createdAt: Date.now() }
-        const its = Array.isArray(args.items) ? args.items : []
-        for (const it of its) c.items.push({ id: String(it.id), label: String(it.label), text: it.text ? String(it.text) : '', image: it.image ? String(it.image) : '', ok: true, decided: false, comment: '' })
-        s.confirms.push(c)
-        await writeState(st)
-        const pending = s.confirms.filter(function (x) { return x.status === 'pending' }).length
-        return { ok: true, confirmId: c.id, sessionId: sid, mode: s.presence.mode, note: s.presence.note, pending: pending }
+        const result = await withLockAsync(STATE_PATH + '.lock', async () => {
+          const st = await readState()
+          const s = touch(st, sid)
+          st.seq = (st.seq || 0) + 1
+          const stage = String(args.stage || '').trim()
+          const c = { id: 'c' + st.seq, sessionId: sid, title: String(args.title || ''), question: String(args.question || ''), stage: stage || inferStage(String(args.title || '')), status: 'pending', items: [], comment: '', createdAt: Date.now() }
+          const its = Array.isArray(args.items) ? args.items : []
+          for (const it of its) c.items.push({ id: String(it.id), label: String(it.label), text: it.text ? String(it.text) : '', image: it.image ? String(it.image) : '', ok: true, decided: false, comment: '' })
+          s.confirms.push(c)
+          await writeState(st)
+          const pending = s.confirms.filter(function (x) { return x.status === 'pending' }).length
+          return { c, mode: s.presence.mode, note: s.presence.note, pending }
+        })
+        return { ok: true, confirmId: result.c.id, sessionId: sid, mode: result.mode, note: result.note, pending: result.pending }
       }
     }))
     if (toolDisposer) disposers.push(toolDisposer)
 
     // ── /confirm3 大界面 / API / 图片 ──
     if (web) {
-      disposers.push(web.register({ kind: 'exact', path: '/confirm3', handler: function (req, res) { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(PAGE_HTML) } }))
-      disposers.push(web.register({ kind: 'exact', path: '/confirm3/api', handler: function (req, res) { handleApi(req, res) } }))
-      disposers.push(web.register({ kind: 'prefix', path: '/confirm3/img', handler: function (req, res) { handleImg(req, res) } }))
+      disposers.push(web.register({ kind: 'exact', path: '/confirm3', handler: function (req, res) { if (!panelOn()) { res.statusCode = 503; res.setHeader('content-type', 'text/plain; charset=utf-8'); res.end('确认面板已关闭（n2v 统一开关）'); return } res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(PAGE_HTML) } }))
+      disposers.push(web.register({ kind: 'exact', path: '/confirm3/api', handler: function (req, res) { if (!panelOn()) { res.statusCode = 503; res.setHeader('content-type', 'application/json; charset=utf-8'); res.end(JSON.stringify({ ok: false, error: 'confirm panel disabled' })); return } handleApi(req, res) } }))
+      disposers.push(web.register({ kind: 'prefix', path: '/confirm3/img', handler: function (req, res) { if (!panelOn()) { res.statusCode = 404; res.end(); return } handleImg(req, res) } }))
     }
 
     async function handleApi(req, res) {
@@ -140,6 +147,7 @@ export default {
           req.on('data', function (chunk) { body += String(chunk) })
           await new Promise(function (resolve) { req.on('end', resolve) })
           const args = JSON.parse(body || '{}')
+          const sid = await withLockAsync(STATE_PATH + '.lock', async () => {
           const st = await readState()
           const sid = String(args.sessionId || '')
           const s = touch(st, sid)
@@ -186,6 +194,8 @@ export default {
             }
           }
           await writeState(st)
+          return sid
+          })
           res.end(JSON.stringify({ ok: true, sessionId: sid }))
           return
         }
@@ -336,12 +346,13 @@ async function refresh(){
         +' 待确认 <b>'+pending+'</b> 项'
         +' <button data-act="presence" data-sid="'+sid+'" data-mode="active">🔔 我回来了</button>'
         +(mode==="active"?(' <button data-act="presence" data-sid="'+sid+'" data-mode="away">🚪 出门</button> <button data-act="presence" data-sid="'+sid+'" data-mode="asleep">😴 睡觉</button>'):'')
-        +' <button data-act="hidden" data-sid="'+sid+'" data-h="'+(hidden?"false":"true")+'">'+(hidden?"🔔 显示":"🔕 隐藏")+'</button></div>';
+        +' <button data-act="hidden" data-sid="'+sid+'" data-h="'+(hidden?"false":"true")+'" title="归档=从待确认主列表移出，可随时恢复">'+(hidden?"↩ 恢复":"🗄 归档")+'</button></div>';
     }
     let anyPending=false;
     for(const stage of STAGES){
       const cards=[];
       for(const s of sessions){
+        if(s.presence&&s.presence.hidden)continue; // 已归档会话不进待确认主列表（header 里可恢复）
         for(const c of (s.confirms||[])){
           if(c.status!=="pending")continue;
           if(stageOf(c)!==stage)continue;

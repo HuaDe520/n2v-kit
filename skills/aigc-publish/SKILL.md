@@ -22,6 +22,9 @@ description: >-
 >    · `output/experience/by-scene/n2v-platform-publish.md`（平台/授权/行业，本仓既有档）
 >    · `D:\dsh\research\bili\平台协议要点-2026-10.md`（B 站用户协议 6 条逐字 ＋ 社区公约 14 分节）
 >    · 复核方法见 `stages/03-platform-verify.md`（**每次都要回一手来源，不许拿二手报道当依据**）
+> ④-b 🟡 **专家（可选，见 `_common/AGENT-CONVENTIONS.md` §5）**：授权链/平台条款/合规改写这类**判断**可以找专家
+>    （有 `summon_expert` 直接招；没有就用桥 `node D:/dsh/n2v-kit/tools/expert.mjs show <名字>`；一次 1 位、只读咨询），
+>    但**平台事实仍必须自己回一手来源并落盘带日期**（专家不替你核实，也看不到你的 rights.json）。
 > ⑤ 然后按交接单「下一步」开始。**没读技能与平台档就投 = 返工，且可能违法。**
 
 一句话定位：**上游 n2v 管"把书变成改编稿"、stv 管"把改编稿变成视频"，本技能管"把它合法地投出去并接住反馈"。**

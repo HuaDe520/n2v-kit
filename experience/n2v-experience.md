@@ -3,7 +3,7 @@
 > ## 🚨 读法
 > **本文件每个会话必读**（它故意做得很短 —— 短才读得完）。
 > 读完回执一句：`经验仓库已通读，n2v 必读层 7 条元规则已过`。
-> ⚠️ **经验正文不在这里**：已按**动作**拆到 `by-scene/n2v-*.md`（6 册 / 25 条场景；**第 6 册 `n2v-form-baseline.md` 是 2026-10-07 新增**，表头原先只写 5 册）。
+> ⚠️ **经验正文不在这里**：已按**动作**拆到 `by-scene/n2v-*.md`（7 册 / 30 条场景；**第 7 册 `n2v-video-read.md` 是 2026-10-21 新增**：读视频工具 + B 站字幕串台 / UA 412 / whisper 本机事实；第 6 册 `n2v-form-baseline.md` 是 2026-10-07 新增）。
 > 压缩前的全文（**逐字，未改写**）在 `n2v-experience-full-20261007.md`（可 grep，**别删**）。
 > 📘 **要往仓库里加东西/改结构 ⇒ 先读 `MAINTENANCE.md`**（写哪一层、什么时候升级成门禁、压缩顺序）。
 > 🧭 **与邻近文件的分工**：改编/平台/分发/反馈/读书方法论 ⇒ 本仓库；**视频链路**（模型/参数/编码/BGM/字幕轴）⇒ `stv-experience.md`；
@@ -35,6 +35,7 @@
 | 换代会话 / 写交接单 / 改账本 / 动状态文字 / 验收"会改账"的接口 | `by-scene/n2v-handoff-ledger.md` | `node _exp-for.mjs n2v-handoff-ledger` |
 | 压缩或重构经验仓库 / 新增必读手册 / 怀疑"规范写了没人读" | `by-scene/n2v-experience-system.md` | `node _exp-for.mjs n2v-experience-system` |
 | 定集长/镜头时长/**字幕粒度**/解说密度 / 拿一部现成成片**对标** / 怀疑"我们为什么不如别人" | `by-scene/n2v-form-baseline.md` | `node _exp-for.mjs n2v-form-baseline` |
+| **读视频 / 视频教程取信息 / 视频转文字 / 抓视频画面当参考（禁止只看简介）** | `by-scene/n2v-video-read.md` | `node _exp-for.mjs n2v-video-read` |
 | **把分集稿改编成"能演的剧本"（对白/动作/扩写比）/ 要从原文直接进分镜之前** | `by-scene/script-adapt.md` | `node _exp-for.mjs script-adapt` |
 
 ## 三、**必读层自己也要守的两条**（其余全在分册）

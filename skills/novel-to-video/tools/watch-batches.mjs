@@ -7,22 +7,23 @@
 // 为什么必须存在：批次用 detached 方式起（为了扛 DSH 重启），代价是**没有完成通知**；
 //   而失败模式是**静默**的 —— 驱动一超时/被杀，ComfyUI 把队列跑空后就静静待着，不报错、不提醒。
 //
-// 每 CHECK_S 秒一轮，做五件事：
-//   ① 服务自愈：8188(ComfyUI) 连续不可达 → 跑 comfy-restart-accel.ps1；8899(工坊) 不可达 → 按既定命令拉起
-//   ② 扫所有项目（D:\dsh\n2v-projects\*\），读 _batches.json
-//   ③ 判"驱动是不是死了"：队列空 + 还有镜没产物 + 连续 IDLE_MIN 分钟静默
-//      （不查进程表：驱动在两条 job 之间只空窗毫秒级，静默 3 分钟必然是死了 —— 更省依赖也更贴近语义）
-//   ④ 死了就原样重启整批（各驱动自带断点续跑 SKIP，已完成的镜不会重画）
-//   ⑤ 每轮收产物：ComfyUI/output → STV_OUTPUT_ROOT/comfy（SKIP 判定依赖它）+ 项目产物目录
-// 全部项目的批次都齐 → 写状态后退出（服务自愈也随之停止，此时由用户/快捷方式负责）。
+// 2026-10-19 拆分：本进程默认只续跑（kit.mjs 用 --no-heal 启动），不拉 ComfyUI/工坊；
+//   服务自愈由 watch-services.mjs（kit.mjs 的 comfywatch）单独负责。
+// 每 CHECK_S 秒一轮，做四件事：
+//   ② 扫所有项目（D:\dsh\n2v-projects\*\），读 _batches.json（paused=true 跳过）
+//   ③ 判"驱动是不是死了"：**进程表里没有该批次驱动** + 队列空 + 有镜无产物 + 连续 IDLE_MIN 分钟
+//      （进程检查 fail-open；驱动在等 /history 或做 8899 预提交时不会被误重启）
+//   ④ 死了才重启，且受预算/冷却限制（3 次/6h，5/15/45 分钟退避）；超预算通知人工
+//   ⑤ 每轮收产物：ComfyUI/output → STV_OUTPUT_ROOT/comfy + 项目产物目录
+// 全部项目的批次都齐 → 写状态后退出；完成通知失败时保留 pending 下轮重试，不静默退出。
 //
-// 用法: node watch-batches.mjs            （CHECK_S=60 / IDLE_MIN=3 / MAX_H=12 可用环境变量覆盖）
+// 用法: node watch-batches.mjs [--no-heal]（CHECK_S/IDLE_MIN/MAX_H/RESUME=0/MAX_RESTARTS 可覆盖）
 //       WATCH_ROOT 可覆盖项目根，默认 D:\dsh\n2v-projects
 
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 
 const ROOT = process.env.WATCH_ROOT || 'D:\\dsh\\n2v-projects';
 const CHECK_S = Number(process.env.CHECK_S) || 60;
@@ -34,6 +35,14 @@ const LOG = process.env.WATCH_LOG || path.join(ROOT, '_watch-batches.log');
 const STATUS = process.env.WATCH_STATUS || path.join(ROOT, '_watch-batches-status.json');
 const LOCK = path.join(ROOT, '_watch-batches.lock');
 const NODE = process.execPath; // ⚠️ 用绝对路径：计划任务/服务上下文里裸 'node' 不一定在 PATH 上
+// 2026-10-19：续跑与 ComfyUI 自愈拆开。默认 --no-heal 由 kit.mjs 的 watchdog 行传入；
+// 单独运行本脚本时不带 --no-heal 仍保留旧行为（兼容旧快捷方式）。
+const HEAL = process.env.WATCH_HEAL !== '0' && !process.argv.includes('--no-heal');
+const RESUME = process.env.RESUME !== '0';                 // 0 = 只观察，不重启驱动
+const RESTART_FILE = path.join(ROOT, '_watch-batches-restarts.json');
+const RESTART_WINDOW_MS = 6 * 3600 * 1000;
+const MAX_RESTARTS = Number(process.env.MAX_RESTARTS) || 3;
+const BACKOFF_MIN = [5, 15, 45];
 
 // —— 单实例锁 ——（让计划任务/快捷方式可以"无脑重复触发"，重复实例自己退出）
 try {
@@ -149,7 +158,17 @@ async function notifyStall(p, rem, mins) {
 }
 
 // —— 服务自愈 ——
+const COMFY_START_LOCK = path.join(ROOT, '_comfy-start.lock');
+function canStartComfy() {
+  try {
+    const last = Number(String(fs.readFileSync(COMFY_START_LOCK, 'utf8')).trim()) || 0;
+    if (Date.now() - last < 180000) return false;
+  } catch { /* no lock */ }
+  try { fs.writeFileSync(COMFY_START_LOCK, String(Date.now()), 'utf8'); } catch { /* ignore */ }
+  return true;
+}
 function ensureComfy() {
+  if (!canStartComfy()) { log('⏳ ComfyUI 启动冷却中（3 分钟内已触发过）'); return false; }
   log('🔧 ComfyUI 不可达 → 按既定动作拉起（comfy-restart-accel.ps1）');
   try { spawn('powershell', ['-NoProfile', '-File', 'D:\\dsh\\comfy-restart-accel.ps1'], { detached: true, stdio: 'ignore' }).unref(); return true; }
   catch (e) { log('   ❌ ' + e.message); return false; }
@@ -174,12 +193,77 @@ function loadProjects() {
     if (!fs.existsSync(cfgPath)) continue;
     let cfg;
     try { cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); } catch (e) { log(`⚠️ ${name}/_batches.json 解析失败: ${e.message}`); continue; }
+    if (cfg.paused) { log(`⏸ ${name}: _batches.json paused=true → 本轮不续跑`); continue; }
     if (!cfg.tasks || !cfg.tasks.length) continue;
     out.push({ name, dir, cfg });
   }
   return out;
 }
 function jobName(t, j) { return j[t.nameField || 'prefix'] || j.name || j.prefix; }
+
+// —— 驱动存活 / 重启预算（2026-10-19 加）——
+// 不能只看"队列空 3 分钟"：驱动可能在等 /history（最长 2h）或做 8899 预提交。
+// 先查 node 进程命令行里有没有该批次文件；有就视为活着，绝不重启。
+let _driverCache = { at: 0, procs: [] };
+function driverProcs() {
+  if (Date.now() - _driverCache.at < 15000) return _driverCache.procs;
+  try {
+    const cmd = 'Get-CimInstance Win32_Process -Filter "Name=\'node.exe\'" | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress';
+    const out = execFileSync('powershell', ['-NoProfile', '-Command', cmd], { encoding: 'utf8', timeout: 20000 });
+    const j = JSON.parse(String(out || '[]').trim() || '[]');
+    const arr = Array.isArray(j) ? j : [j];
+    _driverCache = { at: Date.now(), procs: arr.map((x) => String(x && x.CommandLine || '')) };
+    return _driverCache.procs;
+  } catch (e) {
+    log(`⚠️ 驱动存活检查失败（fail-open，按活着处理）：${e.message}`);
+    _driverCache = { at: Date.now(), procs: [] };
+    throw e;
+  }
+}
+function driverAlive(t) {
+  const base = path.basename(String(t.batch || ''));
+  if (!base) return true;
+  try { return driverProcs().some((c) => c.includes(base)); }
+  catch { return true; } // fail-open：宁可少重启一次，也不要重复烧 GPU
+}
+function restartKey(p, t) { return `${p.name}/${t.key}`; }
+function loadRestartState() { try { return JSON.parse(fs.readFileSync(RESTART_FILE, 'utf8')); } catch { return {}; } }
+function saveRestartState(s) { try { fs.writeFileSync(RESTART_FILE, JSON.stringify(s, null, 1), 'utf8'); } catch { /* ignore */ } }
+function restartDecision(key) {
+  const now = Date.now();
+  const st = loadRestartState();
+  const arr = ((st[key] && st[key].times) || []).filter((x) => now - x < RESTART_WINDOW_MS);
+  if (arr.length >= MAX_RESTARTS) return { allow: false, reason: `预算用尽（${MAX_RESTARTS} 次/6h）` };
+  const nextAt = Number((st[key] && st[key].nextAt) || 0);
+  if (nextAt > now) return { allow: false, reason: `冷却到 ${new Date(nextAt).toISOString()}` };
+  return { allow: true, attempt: arr.length + 1 };
+}
+function markRestart(key) {
+  const now = Date.now();
+  const st = loadRestartState();
+  const arr = ((st[key] && st[key].times) || []).filter((x) => now - x < RESTART_WINDOW_MS);
+  arr.push(now);
+  const backoff = BACKOFF_MIN[Math.min(arr.length - 1, BACKOFF_MIN.length - 1)] || 45;
+  st[key] = { times: arr, nextAt: now + backoff * 60000 };
+  saveRestartState(st);
+  return { attempt: arr.length, nextAt: st[key].nextAt };
+}
+const _humanNotify = new Map();
+async function notifyNeedHuman(p, t, reason) {
+  const key = restartKey(p, t);
+  const now = Date.now();
+  if (now - (_humanNotify.get(key) || 0) < 30 * 60000) return;
+  _humanNotify.set(key, now);
+  const inst = [
+    `【批次看门狗 · 需人工】《${p.name}》/ ${t.key} 不再自动续跑：${reason}`,
+    `批次：${t.batch}`,
+    `看门狗状态：${STATUS}`,
+    `请检查驱动是否还活着、是否被 preflight 阻挡、或是否需要人工重新排队；确认后清掉 ${RESTART_FILE} 里对应记录可重置预算。`,
+  ].join('\n');
+  const r = await httpPostJson(`${WORKBENCH}/api/send`, { instruction: inst, projectName: p.name });
+  log(r && r.ok ? '📣 已通知 agent 介入（需人工）' : '⚠️ 需人工通知失败（批次仍未续跑）');
+}
+
 // ⚠️ 产物必须先校验体积再用：ComfyUI 的 SaveVideo 写文件**不是原子的**，看门狗若在
 // "文件刚创建、还没写完"那一瞬间去看，会看到 0~48 字节的残缺文件 → 误判"这镜已出完" →
 // 永远不再补跑（实测 2026-09-11 EP01-P016 被拷成 48 字节）。
@@ -266,29 +350,34 @@ let lastProgressAt = (() => {
 let lastStallAt = 0;               // 上次闹钟时间（冷却用）
 let lastDoneCount = 0;
 const t0 = Date.now();
-log(`=== 批次总管启动：根=${ROOT} 每 ${CHECK_S}s 一轮；连续静默 ${IDLE_MIN} 分钟判定驱动已死；上限 ${MAX_MS / 3600000}h ===`);
+log(`=== 批次总管启动：根=${ROOT} 每 ${CHECK_S}s 一轮；连续静默 ${IDLE_MIN} 分钟判定驱动已死；上限 ${MAX_MS / 3600000}h；服务自愈=${HEAL ? '开' : '关（只续跑）'} ===`);
 
 while (Date.now() - t0 < MAX_MS) {
-  // ① 服务自愈
+  // ① 服务自愈（可关闭：续跑 watchdog 不再拉起 ComfyUI/工坊，交给 comfywatch）
+  if (HEAL) {
+    const qh = await httpJson('http://127.0.0.1:8188/queue');
+    if (!qh) {
+      comfyFails++;
+      if (comfyFails >= 5) { ensureComfy(); comfyFails = 0; await sleep(25000); }
+    } else comfyFails = 0;
+    const stvPing = await httpJson('http://127.0.0.1:8899/api/ping', 5000);
+    if (!stvPing) {
+      stvFails++;
+      if (stvFails >= 3) { ensureStv(); stvFails = 0; await sleep(8000); }
+    } else stvFails = 0;
+  }
+
   const q = await httpJson('http://127.0.0.1:8188/queue');
-  if (!q) {
-    comfyFails++;
-    if (comfyFails >= 5) { ensureComfy(); comfyFails = 0; await sleep(25000); }
-  } else comfyFails = 0;
   const stvPing = await httpJson('http://127.0.0.1:8899/api/ping', 5000);
-  if (!stvPing) {
-    stvFails++;
-    if (stvFails >= 3) { ensureStv(); stvFails = 0; await sleep(8000); }
-  } else stvFails = 0;
 
   const busy = q ? (q.queue_running || []).length + (q.queue_pending || []).length : 0;
   const qpfx = queuePrefixes(q);
   const projects = loadProjects();
-  const status = { ts: new Date().toISOString(), services: { comfy: !!q, stv: !!stvPing }, queue: { running: q ? (q.queue_running || []).length : null, pending: q ? (q.queue_pending || []).length : null }, relaunches: relaunched, projects: {} };
+  const status = { ts: new Date().toISOString(), mode: { heal: HEAL, resume: RESUME }, services: { comfy: !!q, stv: !!stvPing }, queue: { running: q ? (q.queue_running || []).length : null, pending: q ? (q.queue_pending || []).length : null }, relaunches: relaunched, projects: {} };
 
   let anyRemaining = false, anyInFlight = false, allMoved = [];
   for (const p of projects) {
-    const per = { remaining: {}, inQueue: {}, collected: [] };
+    const per = { remaining: {}, inQueue: {}, tasks: {}, collected: [] };
     for (const t of p.cfg.tasks) {
       let jobs = [];
       try { jobs = JSON.parse(fs.readFileSync(path.join(p.dir, t.batch), 'utf8')).jobs || []; }
@@ -296,6 +385,8 @@ while (Date.now() - t0 < MAX_MS) {
       const rem = jobs.filter((j) => !artifactsOf(t, j));
       per.remaining[t.key] = rem.map((j) => jobName(t, j));
       per.inQueue[t.key] = rem.filter((j) => qpfx.has(jobName(t, j))).map((j) => jobName(t, j));
+      const rs = loadRestartState()[restartKey(p, t)] || {};
+      per.tasks[t.key] = { remaining: rem.length, inQueue: per.inQueue[t.key].length, driverAlive: rem.length ? driverAlive(t) : null, attempts: (rs.times || []).length, nextAt: rs.nextAt || null };
       if (rem.length) anyRemaining = true;
       if (per.inQueue[t.key].length) anyInFlight = true;
       for (const j of jobs) { const mv = collect(t, j, p.dir); if (mv.length) per.collected.push(...mv); }
@@ -309,14 +400,19 @@ while (Date.now() - t0 < MAX_MS) {
 
   if (!projects.length) { log('（没有声明 _batches.json 的项目）'); await sleep(CHECK_S * 1000); continue; }
   if (!anyRemaining) {
+    let allNotified = true;
     for (const p of projects) {
       const marker = path.join(p.dir, '_batch-complete.notified');
       if (fs.existsSync(marker)) continue;
       const okN = await notifyAgent(p, status.projects[p.name] || { remaining: {} });
       if (okN) { try { fs.writeFileSync(marker, new Date().toISOString(), 'utf8'); } catch { /* ignore */ } }
+      else allNotified = false;
     }
-    log('🎉 所有项目的批次产物都齐了 → 总管退出');
-    break;
+    if (allNotified) {
+      log('🎉 所有项目的批次产物都齐了 → 总管退出');
+      break;
+    }
+    log('⚠️ 完成通知未全部送达：保留完成标记为 pending，下轮重试（不退出）');
   }
   // 又有新任务了 → 清掉"已通知"标记，这样下次再齐时会重新通知
   for (const p of projects) {
@@ -360,25 +456,42 @@ while (Date.now() - t0 < MAX_MS) {
 
   if (idleRounds >= IDLE_MIN) {
     idleRounds = 0;
-    for (const p of projects) {
-      for (const t of p.cfg.tasks) {
-        let jobs = [];
-        try { jobs = JSON.parse(fs.readFileSync(path.join(p.dir, t.batch), 'utf8')).jobs || []; } catch { continue; }
-        const rem = jobs.filter((j) => !artifactsOf(t, j));
-        if (!rem.length) continue;
-        log(`🚑 [${p.name}] ${t.key} 判定驱动已死（队列空 ${IDLE_MIN} 分钟且有 ${rem.length} 镜无产物）→ 原样重启 ${t.batch}`);
-        try {
-          const child = spawn(NODE, [t.runner, t.batch], {
-            cwd: p.dir, detached: true, stdio: 'ignore',
-            env: { ...process.env, STV_OUTPUT_ROOT: process.env.STV_OUTPUT_ROOT || 'D:\\dsh\\output', ...(t.env || {}) },
-          });
-          child.unref();
-          relaunched++;
-          log(`   已启动 PID ${child.pid}`);
-        } catch (e) { log(`   ❌ 重启失败: ${e.message}`); }
+    if (!RESUME) {
+      log('⏸ RESUME=0：观察模式，不重启驱动');
+    } else if (!q) {
+      log('⏸ ComfyUI 不在：跳过本轮续跑（由 comfywatch/用户负责服务；本进程只负责续跑）');
+    } else {
+      for (const p of projects) {
+        for (const t of p.cfg.tasks) {
+          if (t.collectOnly || t.noRestart) continue;
+          let jobs = [];
+          try { jobs = JSON.parse(fs.readFileSync(path.join(p.dir, t.batch), 'utf8')).jobs || []; } catch { continue; }
+          const rem = jobs.filter((j) => !artifactsOf(t, j));
+          if (!rem.length) continue;
+          // 不能只凭“队列空 3 分钟”就重启：驱动可能正在等 /history 或做 8899 预提交。
+          if (driverAlive(t)) { log(`⏭ [${p.name}] ${t.key} 驱动仍活着（进程在）→ 不重启`); continue; }
+          const key = restartKey(p, t);
+          const decision = restartDecision(key);
+          if (!decision.allow) {
+            log(`⛔ [${p.name}] ${t.key} 不重启：${decision.reason}（仍有 ${rem.length} 镜未完成）`);
+            if (/预算/.test(decision.reason)) await notifyNeedHuman(p, t, decision.reason);
+            continue;
+          }
+          log(`🚑 [${p.name}] ${t.key} 驱动已死（进程不在 + 队列空 ${IDLE_MIN} 分钟 + ${rem.length} 镜无产物）→ 第 ${decision.attempt} 次重启 ${t.batch}`);
+          try {
+            const child = spawn(NODE, [t.runner, t.batch], {
+              cwd: p.dir, detached: true, stdio: 'ignore',
+              env: { ...process.env, STV_OUTPUT_ROOT: process.env.STV_OUTPUT_ROOT || 'D:\\dsh\\output', ...(t.env || {}) },
+            });
+            child.unref();
+            relaunched++;
+            const m = markRestart(key);
+            log(`   已启动 PID ${child.pid}；下次最早 ${new Date(m.nextAt).toISOString()}（${decision.attempt}/${MAX_RESTARTS}）`);
+          } catch (e) { log(`   ❌ 重启失败: ${e.message}`); }
+        }
       }
+      await sleep(20000);
     }
-    await sleep(20000);
   }
   await sleep(CHECK_S * 1000);
 }

@@ -32,6 +32,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';   // ⚠️ 规则 40：绝不用 new URL(...).pathname（中文路径会被百分号编码）
+import { featureEnabled } from 'file:///D:/dsh/n2v-kit/shared/features.mjs';
 
 const VERSION = 'ask-gate-v1';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -124,7 +125,7 @@ export default {
     selfReport();
 
     ctx.on('tools/pre-execute', async (exec, next) => {
-      if (DISABLED) return next();
+      if (DISABLED || !featureEnabled('askGate')) return next();
       if (exec === null || typeof exec !== 'object') return next();
       if (String(exec.name) !== 'ask_user_question') return next();
 

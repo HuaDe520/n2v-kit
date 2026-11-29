@@ -4,6 +4,8 @@
 > **怎么保证不靠记性**：跑 `node <项目>/_skill-for.mjs intake-read`
 > 本场景相关门禁：（建档产物：`_chk-n2v-spec.mjs` 阶段 1 段）
 > ⚠️ 本册是从 `SKILL.md` **逐字搬运**的（不重写）；原版全文在同目录 `archive/SKILL-full-*.md`。
+> 🤝 **[2026-10-21 追加·派发]** 本阶段专家派发（`native`/`bridge` 才生效，见 `_common/AGENT-CONVENTIONS.md` §5.4–§5.5）：
+> 长书骨架/主线/伏笔链有争议时派**叙事学家**（给它章速读卡与骨架清单**路径**，不贴正文）；结论落 `reviews/expert-stage1-*.md`。
 
 ---
 

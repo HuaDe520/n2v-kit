@@ -4,6 +4,10 @@
 > **怎么保证不靠记性**：跑 `node <项目>/_skill-for.mjs to-production`
 > 本场景相关门禁：`_chk-attribution.mjs` ｜ `_chk-n2v-spec.mjs` 阶段 7 段
 > ⚠️ 本册是从 `SKILL.md` **逐字搬运**的（不重写）；原版全文在同目录 `archive/SKILL-full-*.md`。
+> 🤝 **[2026-10-21 追加·派发]** 本阶段派发点（见 `_common/AGENT-CONVENTIONS.md` §5.4–§5.5）：
+> ① **视频提示词工程师**：输入包 `03-input.md` + 分镜表定稿前，评审可拍性/运镜/负面词/成本；
+> ② **AI 工程师**：要改批量脚本/参数/评测口径时，给它脚本与日志路径做方案评审（不代写全套）。
+> 结论落 `reviews/expert-stage7-*.md`；交接给 script-to-video 时把这行结论一并写进交接单。
 
 ---
 

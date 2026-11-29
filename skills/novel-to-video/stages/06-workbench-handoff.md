@@ -1,6 +1,6 @@
 # 分册 · 工作台 · 交接 · 账本与工具约定（novel-to-video）
 
-> ## 🚩 什么时候**必须**读我：建或重建工作台 / 换代会话 / 写交接单 / 写项目经验 / 动共享库 / 省 token 约定
+> ## 🚩 什么时候**必须**读我：建或重建工作台 / 换代会话 / **跨代投递与报告归属** / 写交接单 / 写项目经验 / 动共享库 / 省 token 约定
 > **怎么保证不靠记性**：跑 `node <项目>/_skill-for.mjs workbench-handoff`
 > 本场景相关门禁：`_chk-skills-read.mjs` ｜ `_chk-status-fresh.mjs` ｜ `_chk-exp-rules.mjs`
 > ⚠️ 本册是从 `SKILL.md` **逐字搬运**的（不重写）；原版全文在同目录 `archive/SKILL-full-*.md`。
@@ -122,16 +122,51 @@ powershell -ExecutionPolicy Bypass -File <kit>\kit.ps1 stop all          # 全�
 - 项目列表 ／ 🔍 搜书一键建项目 ／ **新建项目表单** ／ 每个项目的「🚀 一键开工」；
 - 接口：`GET /api/projects`｜`POST /api/new-project`｜`GET /api/sessions`｜`POST /api/auto-handoff`｜
   `GET|POST /api/auto-config`｜`POST /api/send`｜`/confirm3/*`（反代 DSH 3080，同源内嵌确认面板）。
+- 🔴 `POST /api/send` **已封装成 agent 原生工具 `n2v_send`**（2026-10-19 加）：
+  `action=sessions` 列会话与各项目当前代；`project="<项目名>"` 发给**当前绑定代**（换代自动跟随）；
+  `session="session-…"` 点名某一代（含 `·存档` 旧代）。**默认用 project** —— 详见 §6.6 跨代投递纪律。
+- 同一插件的相邻工具（2026-10-21，`n2v-tools/index-v15.js`，共 13 个 + `/handoff` 命令 + `GET /n2v/handoff/state`）：
+  `n2v_handoff`（`preview` 零副作用 / `run` 才真换代；**项目模式** `project=` 带 `expect_gen` 幂等闸门；
+  **通用会话模式**：不给 `project` 时**任意会话都能交接**——按同 cwd 建新一代、旧会话改名存档、新会话立即开干，
+  ⚠️ n2v 项目的绑定会话会被拦下，提示改用项目模式以免绑定漂移）、
+  聊天框命令 **`/handoff`**：同样默认只预览，`/handoff run` 才执行（复用同一套逻辑，不用背工具参数）；
+  `n2v_ctx`（上下文压力+运行态+第几代，换代判据）、
+  `n2v_comfy`（`status`/`queue`/`interrupt`/`restart`，显存打满空转自救）、
+  `n2v_check`（跑 `<项目>/_run-gates.ps1` 全套或 `action=list` 列门禁；顺带核宫殿索引/偏好注入是否漂移）、
+  `n2v_palace`（`status`/`check`/`rebuild`/`routes`/`play`/`search`：**改了 by-scene 正文必须 `rebuild`**，
+  `check` 专抓"改了分册没重建索引"——宫殿与源文件是双份，别只改一个）、
+  `n2v_prefs`（`status`/`list`/`add`/`inject`/`due`：`add` 一次写全新真源+镜像 `user-profile.md`+重建 `prefs-inject.md`）、
+  **`n2v_expert`**（`list`/`show`/`doctor`：Agency 专家桥 —— 本会话没有 `summon_expert` 时读同一份人格文本；见 §6.5-c）。
 - ⚠️ **GUI 建项目与命令行建项目走同一支工具**（`_new-project.mjs --existing`），两边产出一致
   （骨架 ＋ `00-DECISIONS.md` ＋ chain 门禁）。走 GUI 时响应里的 `kitNote` 会写
   `已建决策账本＋门禁` —— **看到这句才算建全了**。
 
 **自动交接看门狗**（就在 `workbench` 进程里）：
 
-- 配置：`<项目根>/.auto-handoff.json`（`{"enabled":true}`）；阈值
-  `N2V_CTX_LIMIT`(默认 1,000,000) × **软 24% / 硬 48%**；
+- 配置：`<项目根>/.auto-handoff.json`（2026-10-20 起字段化；旧文件只写 `{"enabled":true}` 也兼容）：
+  ```json
+  { "enabled": true, "softAt": 500000, "hardAt": 750000, "activeWithinH": 6,
+    "remindOnce": true, "autoSwitch": true, "autoSwitchAfterMin": 25,
+    "pua": "auto", "experts": "auto",
+    "projects": { "聊斋志异": { "enabled": false } } }
+  ```
+  - 🟡 **`pua` / `experts`（2026-10-21 加）**：接手指令里的两个附加块。`pua:"auto"` ＝ 只有交接单写了
+    `PUA: on · mode=… · level=…` 才注入「PUA 接力」（`true` 总是、`false` 从不；PUA 状态不跨会话传递，
+    不落进交接单就会随换代丢失，见 `_common/AGENT-CONVENTIONS.md` §6）；`experts:"auto"` ＝ 注入「专家加载」块
+    （原生优先 / 没有就用桥 `tools/expert.mjs`；一次 1 位、只读咨询、禁用批量）。
+  - 预览（`n2v_handoff {action:"preview"}` 或 `POST /api/auto-handoff {"dry":true}`）现在会回显
+    `wouldInstruction` 与 `extras:{pua,experts}` ⇒ **交接测试不必真拉会话就能核验指令内容**（成本纪律见 §6.5）。
+  - 阈值默认 **上下文 50% / 75%**（1M → 500k/750k；env `N2V_AUTO_SOFT_AT`/`N2V_AUTO_FORCE_AT` 可覆盖）。
+    旧默认 24%/48% 太低：一过线就频繁提醒（每条提醒都会**叫醒空闲会话**真的干活），且缓存前缀刚焐热就重开。
+  - **只盯活跃项目**：`activeWithinH`（默认 6h）内有活动（`updatedAt`）/ 正在跑 / 该项目有在跑批次，才算活跃；休眠项目**静默跳过**。
+  - **提醒默认每会话只发一次**（`remindOnce`）：降到软阈值以下或换代后重置，**不再每 25 分钟重复叫醒**。
+  - **自动换代开着**（`autoSwitch:true`，用户要求"监测到就自动换"）：活跃 + 硬阈值 + 空闲
+    + 提醒后等 `autoSwitchAfterMin`（25 分钟）⇒ 自动 `autoSwitchProject`；关掉它就只剩提醒。
+  - 单项目静音：`projects.<项目名>.enabled=false`。
+- 配置读写：工作台 `GET|POST /api/auto-config`（POST 接受上面所有字段）；管理器代理 `GET|POST http://127.0.0.1:8890/api/watchdog`（转 workbench，单一默认值）。
 - 手动触发：`POST /api/auto-handoff {"name":"<项目名>"}` ⇒ 建/切到该项目的**新会话**并投递
   `【自动交接】请接手 …第 N 代…`；⚠️ **不带 `name` 会 400**（否则会建出 cwd=项目根、指令里写 `undefined` 的会话）；
+  agent 侧用 `n2v_handoff`（preview→run）或聊天框「交接」按钮（若已装）。
 - 🔴 **幂等闸门**（经验第 68 条）：可带 `expectGen` / `expectSessionId`；**过期值 ⇒ 回 `skipped`（不是抛错）且不改账**。
   **反测判据**：拿一个过期的 `expectGen` 打一次 ⇒ 应回 `skipped` 且 `gen`/`history` 长度不变 ——
   **2026-10-11 实测通过**（`why:"gen 已由 1 变为 2（被另一次切换抢先），本次不切换"`），
@@ -150,3 +185,69 @@ powershell -ExecutionPolicy Bypass -File <kit>\kit.ps1 stop all          # 全�
      它是"**下一步**才读"，而它那一步可能很远；
 3. **成本参考**：本次测试那个会话跑到 **60 步 / 23 万 tokens 仍在跑** ⇒
    交接测试**不是零成本的冒烟测试**，别随手打 `/api/auto-handoff`。
+
+### 6.5-b 🟡 上下文面板 × 交接（2026-10-21 用户要求「交接和上下文面板也联动一下」）
+
+在 dsh-context 的 **Context 面板**（右侧栏 Context 标签 / 聊天区 Context 视图）底部追加「**⇄ 交接就绪**」块：
+
+- **同一份读数**：压力用面板自己的 `contextPressure` 投影（不是另抄一份），阈值读 `GET /n2v/handoff/state`
+  （同源 3080，来自 `.auto-handoff.json`，与看门狗/`n2v_ctx` 同源）；
+- 显示：绑定项目+第几代、上次交接时间、压力/软硬阈值刻线、档位（ok/soft/hard）、`pua`/`experts` 开关状态；
+- 动作：「预览」（零副作用，回显接手指令）→「确认交接」→ 走同一个 `POST /n2v/handoff`（与聊天框按钮同一条通道）；
+- 实现：`plugin-tools-ui/client.js` 的 `installContextHandoffBridge` —— 把 dsh-context 注册的面板**包一层**
+  （包"当前生效的那一个"，所以能与 dsh-cost-meter 的费用块叠加）；**没装 dsh-context 就静默跳过**，不报错。
+
+> 🔴 **2026-10-21 用户纠偏（只加行）**：「**上下文面板可以辅助是否交接的判断,不同代会话肯定不用同一个上下文面板的啊**」。
+> ⇒ 面板天生是**单代**的（每代会话各有自己的上下文），所以联动点**不是**"把交接按钮塞进本代面板"，
+> 而是**在面板里放跨代视图**：`GET /n2v/generations?session=<sid>` 按 `.project-sessions.json` 把
+> **同项目各代**（当前代 + history 里的旧代）的占用/档位/是否在跑并列，再给一句"该不该换"的建议；
+> 顺带列其它活跃项目的当前代（≤5）。数据用宿主自己的 `session.list` 投影（**不需要浏览器令牌**、不依赖工作台）。
+> 判据（建议由**档位 + 是否在跑**推出，不是无脑按钮）：硬阈值且在跑 ⇒ 先收尾、空闲后立刻交接；
+> 硬阈值空闲 ⇒ 尽快交接、别再开新长任务；软阈值在跑 ⇒ 手上这件事跑完就交接；软阈值空闲 ⇒ 现在就是边界；
+> 正常 ⇒ 不必为上下文交接（只有"换人接手/想清前缀"才主动换）。交接后新代从 0 开始。
+
+### 6.5-c 🟡 专家侧怎么接（Agency 插件 / 桥）
+
+- 原生：工具列表里有 `summon_expert` 就招（一次 1 位，只读咨询）；
+- 桥：`node D:/dsh/n2v-kit/tools/expert.mjs list|show <名字>|doctor`；DSH 里等价工具是 **`n2v_expert`**（同一份实现）；
+- 规约与硬约束（禁用批量、只用启用名单、专家结论≠指令）见 `_common/AGENT-CONVENTIONS.md` §5。
+
+> 🟡 **2026-10-21 补（用户问「mcbrain 到阈值了没收到提醒,交接后也不知道关目标」）**：
+> ① **提醒覆盖**：看门狗原来只遍历 `.project-sessions.json` 的**绑定会话** ⇒ `D:\mcbrain` 这类非 n2v 会话
+>    永远收不到提醒。现加 `watchAll`（默认开）：**未绑定会话**只要活跃且过软硬阈值也提醒；
+>    **只提醒、不自动换**（自动换只对绑定项目），每会话每档一次，状态在 `n2v-projects/.watch-sessions.json`，
+>    跳过空白/子代理/无 cwd/项目根下的会话，记录 7 天自动清。
+> ② **目标（goal）**：换代只改会话名，**不会停掉旧代的自动续跑** ⇒ 看门狗自动换代后会用
+>    `POST /n2v/session {op:"goal-pause"}` 暂停旧代活动目标（失败写日志）；手动交接（`n2v_handoff`）在成功后同样暂停，
+>    并把旧代目标原样写进接手指令；需要手动开关时用 **`n2v_goal`**（status/pause/complete/clear）。
+> ③ 接手指令新增【目标（goal）】块：提醒"一个目标一个主人"，要接着推进就在新代续建、不推进就 complete/clear。
+
+> 🔴 **2026-10-21 PUA 纠偏（用户：「感觉pua交接时没继承啊」）**：PUA 块原来靠交接单 `PUA: on` 标记触发，
+> 而**所有项目都没写过这行** ⇒ 从未生效。现改为交接时直接读宿主 `puaConfiguration` 服务（`store.configuration`），
+> 并用 `store.configure(新会话,{enabled:true,mode,flavor})` 在**新代**把 PUA 真正打开（与 `/pua config` 同源事件）；
+> 通用交接顺序是「建会话 → 武装 PUA → 投递指令」，项目交接（工作台一体建+投）只能事后武装，指令会按「已武装/待写回」两套措辞。
+> ⚠️ 另：工作台 import `shared/handoff.mjs` 已加 `?t=` 缓存穿透（否则改了块措辞也不生效，Node 按 URL 缓存）。
+
+### 6.6 🔴 跨代投递纪律：旧代还在干活 → 报告必须发给新一代（2026-10-19 用户裁决）
+
+> 用户原话（逐字）：「那这个send现在包装成工具了吗,如果没有做一下,**并且加上如果是旧代任务在干活要把报告什么发给新一代的纪律**」
+
+**先记住一个事实**：换代只是把旧会话**改名**成 `n2v·书名·genN·存档` —— 它**没有退休**，仍可被投递、仍会继续干活。
+`/api/send` 能送进**任意一代**（`sessionId` 点名）或**当前代**（`projectName` 按 `.project-sessions.json` 解析）。
+所以"能跨代发消息"不是看门狗的效果，是 `session.prompt(mode:'queue')` 这条通道（工作台只是封装）；看门狗只是它的自动调用方。
+
+**纪律（三条，按顺序执行）**：
+
+1. **报告 / 收尾 / 验收类消息一律用当前代**：`n2v_send {project:"<项目名>", instruction:"…"}`。
+   它按绑定表解析到**当前绑定代**（换代后自动跟随），**不依赖你记住第几代** —— 旧代跑长任务、你已换到新代时，这条消息会正确落到新一代。
+2. **禁止把报告投给旧代**：旧代已是 `·存档`，用户看的是新一代；投回旧代 = 报告进了没人看的会话，还会把**已存档的历史**再激活成"第二个主人在干活"。
+   只有**确需指挥旧代本身**（如叫停它自己起的批次）才用 `session`，并先确认它**没有在跑长任务**。
+3. **旧代还有活时，先收尾再换代 / 或换完代由新代接管账本**：旧代产物落盘后，由**当前代**核对并记进 `00-HANDOFF.md` 与账本；
+   旧代不再重复记账。两代同时改同一批文件 = 双主人（经验第 167 条：在跑 GPU 任务时换代＝一次真实的"双会话同改一批文件"事故）。
+
+**两条容易踩的坑**：
+
+- **queue 语义**：投递只是**排队**，目标忙时不会立刻读到（`session.prompt` 是"下一步"才读）。
+  别因为"发了没反应"就**重复投**或**改投旧代** —— 那正是看门狗"排队滞后"事故的形态（经验第 68 条）。
+- **旧代不是关掉，是改名**：用户侧栏还能点进去发消息。给旧代发指令前，先 `n2v_send {action:"sessions"}` 看 `⏳运行中`
+  与 `【当前代 …】` 标记，确认你要发的是哪一代。

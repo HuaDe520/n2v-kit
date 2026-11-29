@@ -1,5 +1,9 @@
 # 切换：从"裸目录"切到 bundle（**四段，别跳**）
 
+> **2026-10-19 已完成**：5 行（ask/cost/confirm host/client/tools-ui）全部在 `@dsh-local/n2v-kit`
+> bundle 内；profile patch 不再单独挂载。本文件保留为当时的迁移/回滚记录。
+> 日常开关请用工具管理器「插件与门控」或 `config/features.json`。
+
 > ⚠️ 这一步**改的是活 profile**（`C:\Users\Administrator\.dsh\profiles\web\`），
 > 会影响正在跑的 DSH Web 的**确认面板 / 省 token 门控 / 问询门控**。
 > 所以：**先快照 → 再切 → 再验 → 不行就回滚**。全程约 5 分钟。
