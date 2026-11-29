@@ -18,3 +18,9 @@ confirm-state.json
 *.mp3
 *.safetensors
 *.ckpt
+
+# --- 2026-11-29 维护：运行时状态与开发截图不入库 ---
+.run/
+manager/_*.png
+manager/**/_*.png
+*.stackdump

@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { pickMode, decodeWithMode } from './deobfuscate-fanqie.mjs';
+import { readJson as readStateJson, writeJsonAtomic, withLock } from 'file:///D:/dsh/n2v-kit/shared/state-store.mjs';
 
 const DSH_WEB = process.env.DSH_WEB_URL || 'http://127.0.0.1:3080';
 
@@ -262,7 +263,93 @@ async function sessionListCached(timeoutMs = 20000) {
   _sessListCache = { at: Date.now(), v };
   return v;
 }
+
+/* ================= 上下文压力的**唯一可信来源**：session/projections（2026-11-29） =================
+ * 症状（用户报障「n2v 自动换代上下文监测有问题」）：
+ *   · `session/list` 的 `projections.values` 现在只回**轻量投影** —— 实测 keys =
+ *     contextHeaders / contextActivity / userTokens / tokenUsage / title / goal / sessionListMetadata…
+ *     **没有** contextPressure / contextBreakdown / sessionStats（这三个全是 null）。
+ *   · 于是 `sessionTokenSum()` 的兜底「tokenUsage 四项求和」把 **cacheRead 累计量**当成"当前上下文占用"
+ *     （实测某代：93k + 19k + 2690k ≈ 2.8M ⇒ 远超 hardAt 750k）⇒ **任何跑过几轮的会话都被判 hard**
+ *     ⇒ 提醒 + 等 25 分钟 + 空闲就**自动换代**（真实压力只有 13.5%）。
+ *   · 同时 n2v_ctx 读同一份空投影 ⇒ 全 0 ⇒ 面板显示「0%，压力正常」——两处读数互相矛盾。
+ * 正解：`session/projections`（参数 `{ sessionId }`，DSH 0.1.x 方法名 `session/projections`；
+ *   优先走 `/n2v/session` op=projections 的无令牌代理）返回**全量**投影：
+ *   contextPressure { pressureTokens, projectedTokens, contextWindow }、contextBreakdown、sessionStats、tokenUsage。
+ * ⚠️ 纪律：**永远不要用 tokenUsage 求和当上下文压力**（累计流量 ≠ 当前占用）。取不到就报"未知"，
+ *   让看门狗跳过（不提醒、不换代），而不是拿一个虚高的数去驱动换代。
+ * 缓存 20s：一个 tick 里绑定循环 + watchAll 会对同一会话反复要读数。 */
+const _projCache = new Map();
+async function sessionProjFull(sid, timeoutMs = 30000) {
+  const c = _projCache.get(sid);
+  if (c && Date.now() - c.at < (c.ttl || 20000)) return c.v;
+  let v = null;
+  try {
+    const r = await dshCall('session.projections', { sessionId: sid }, timeoutMs);
+    /* ⚠️ 形状：`session/projections` 的返回值是 `{ values: {...}, asOfSeq, ... }`（SessionProjectionsValue），
+     *    不是扁平投影集 —— 直接拿 r.contextPressure 会永远 undefined（实测：pressureSource=unknown、无报错）。
+     *    这里统一**归一化成 values**，调用方按扁平字段用。 */
+    const vals = (r && typeof r === 'object' && r.values && typeof r.values === 'object') ? r.values : (r && typeof r === 'object' ? r : null);
+    v = vals;
+    if (!v) console.error('[proj] ' + sid + ' 返回空（' + typeof r + '）');
+  } catch (e) {
+    v = null;
+    console.error('[proj] ' + sid + ' 失败：' + ((e && e.message) || e));
+  }
+  _projCache.set(sid, { at: Date.now(), v, ttl: v ? 20000 : 60000 }); // 失败/不存在：60s 内不重试（别每个 tick 都去撞 30s 超时）
+  return v;
+}
+/* 从任意投影集合里取压力读数：{ tokens, win, src }；tokens = -1 表示**未知**（不是 0） */
+function pressureOf(vals) {
+  const cp = (vals && vals.contextPressure) || {};
+  const win = (typeof cp.contextWindow === 'number' && cp.contextWindow > 0)
+    ? cp.contextWindow
+    : (CTX_ASSUME > 0 ? CTX_ASSUME : 0);
+  if (typeof cp.pressureTokens === 'number' && cp.pressureTokens > 0) {
+    return { tokens: cp.pressureTokens, win, src: 'contextPressure' };
+  }
+  const cb = (vals && vals.contextBreakdown) || {};
+  const s = (cb.systemTokens || 0) + (cb.messageTokens || 0) + (cb.toolsTokens || 0);
+  if (s > 0) return { tokens: s, win, src: 'contextBreakdown' };
+  return { tokens: -1, win, src: 'unknown' };
+}
+
+/* ================= 无令牌通道（2026-10-21） =================
+ * 优先走宿主插件的 POST /n2v/session 代理（同源、不需要浏览器 cookie），
+ * 拿不到（插件旧版/没加载）再退回下面的 token-RPC。
+ * 为什么：token 只活在 "dsh web 打印的那条 URL" 里，工作台一重启就可能 401
+ *   （实测：重启工作台后 session-stats 401 → 看门狗变瞎、/api/send 502、换代会话失败）。
+ */
+const N2V_OP = { 'session.list': 'list', 'session.create': 'create', 'session.rename': 'rename', 'session.prompt': 'prompt', 'session.projections': 'projections' };
+async function n2vRpc(op, args, timeoutMs = 20000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(DSH_WEB + '/n2v/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ op, args }),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return { used: false, status: res.status };
+    const j = await res.json().catch(() => null);
+    if (!j || j.ok !== true) return { used: true, error: (j && j.error) || 'proxy failed' };
+    return { used: true, value: j.value };
+  } catch (e) {
+    return { used: false, error: e && e.name === 'AbortError' ? 'timeout' : String((e && e.message) || e) };
+  } finally { clearTimeout(timer); }
+}
+
 async function dshCall(method, payload, timeoutMs = 20000) {
+  if (method === 'session.projections') {
+    /* 2026-11-29：**专用分支，且绝不回落到 token-RPC**。
+     * DSH 没有 `/api/session/projections` 这条 HTTP 路由（实测 404）——
+     * 旧流程在代理不可达时会落到那里，白等一整轮再抛 "DSH HTTP 404"，把真正原因（代理超时）盖掉。
+     * 投影要读会话历史，慢会话可能几十秒 ⇒ 这里给更宽的超时，并只在**代理通道**上取。 */
+    const via = await n2vRpc('projections', payload, Math.max(timeoutMs, 30000));
+    if (via.used && !via.error && via.value !== undefined) return via.value;
+    throw new Error(via.used ? ('n2v/session 代理失败：' + (via.error || '?')) : ('n2v/session 代理不可达（status=' + (via.status || 'fetch-error') + '，插件 v15+ 才提供）'));
+  }
   if (method === 'session.history') {
     // ⚠️ 必须缓存：listSessions() 会对每个会话各调一次 history（本机 117 个）→
     // 不做缓存就是 117 次「拉全量列表」，直接超时并把 /api/send 打成 502（实测）。
@@ -272,6 +359,13 @@ async function dshCall(method, payload, timeoutMs = 20000) {
     //    旧写法 { values: it.projections } 会让工作台读 h.projections.values.tokenUsage → undefined
     //    → /api/session-stats 全 null → **自动交接看门狗变成瞎子、永远不触发**。
     return { projections: (it && it.projections) || {} };
+  }
+  // 无令牌通道优先（插件 v15+ 才有；没有就静默回落）
+  const proxyOp = N2V_OP[method];
+  if (proxyOp) {
+    const via = await n2vRpc(proxyOp, payload, timeoutMs);
+    if (via.used && via.value !== undefined) return via.value;
+    if (via.used && via.error) throw new Error('n2v/session 代理失败：' + via.error);
   }
   const wireMethod = DSH_METHOD_MAP[method] || method;
   const argsField = wireMethod === 'session/list' ? '_request' : 'request';
@@ -396,14 +490,20 @@ async function projectSessionStats(nameOrSid) {
     sid = b && b.sessionId;
   }
   if (!sid) throw new Error('未绑定会话（先点一次一键开工或换新会话）');
-  const h = await dshCall('session.history', { sessionId: sid }, 8000);
-  const vals = (h && h.projections && h.projections.values) || {};
+  // 2026-11-29：**取全量投影**（session/list 只有轻量投影 ⇒ 这里三件全是 null，面板/工具双双瞎掉）
+  const full = await sessionProjFull(sid);
+  const vals = full || {};
+  const p = pressureOf(vals);
   return {
     sessionId: sid,
     tokenUsage: vals.tokenUsage || null,
     contextBreakdown: vals.contextBreakdown || null,
-    contextPressure: vals.contextPressure || null,
+    // 压力缺失时显式给 null（不要编 0）；调用方按"未知"处理
+    contextPressure: (p.tokens >= 0)
+      ? { pressureTokens: p.tokens, contextWindow: p.win, source: p.src }
+      : null,
     sessionStats: vals.sessionStats || null,
+    pressureSource: p.src,
   };
 }
 
@@ -418,28 +518,119 @@ async function projectSessionStats(nameOrSid) {
  *     试错/探索期（前期踩坑多，历史多为垃圾）→ 小工作集快迭代、频繁换代清理；
  *     流水线稳定期（前缀干净且逐轮复用，如逐段确认）→ 可带较大干净前缀吃到缓存红利；
  *     单轮有效工作集参考 ≤60–80k（WaveSpeed 建议 40k 上下），正文/资产库/经验一律外置文件按需读。
- *   软阈值 = "建议在任务/集边界主动换代"的水位（默认 240k≈1M 的 24%：探索期垃圾开始占主导前的提醒）；
- *   硬阈值 = "空闲自动换代"水位（默认 480k：在 compaction(800k) 之前主动清理，避免创作细节被摘要化）。
- *   env：N2V_AUTO_SOFT_AT / N2V_AUTO_FORCE_AT 覆盖；若模型上限不同按 0.24/0.48 换算。
+ *   2026-10-20 修正：软/硬阈值改为 **50% / 75%**（1M → 500k/750k）。旧值 24%/48% 过低：
+ *     - 提醒/换代太频繁（缓存前缀刚焐热就重开）；且提醒会**叫醒空闲会话**、每 25 分钟重复一次；
+ *     - 实测事故：把两个休眠项目叫醒并各自换代开跑。
+ *   现在：只对"活跃项目"生效（12h 内有活动 / 正在跑 / 有在跑批次）；提醒默认**每会话一次**；
+ *   `autoSwitch` 默认关（只提醒，不自动换）；配置在 `<项目根>/.auto-handoff.json`（字段见 AUTO_DEFAULTS）。
+ *   env：N2V_AUTO_SOFT_AT / N2V_AUTO_FORCE_AT 仍可覆盖；模型上限不同按 0.5/0.75 换算。
  */
 const AUTO_CFG_FILE = path.join(ROOT, '.auto-handoff.json');
 const CTX_ASSUME = parseInt(process.env.N2V_CTX_LIMIT || '1000000', 10);
-const AUTO_SOFT_AT = parseInt(process.env.N2V_AUTO_SOFT_AT || String(Math.round(CTX_ASSUME * 0.24)), 10);
-const AUTO_FORCE_AT = parseInt(process.env.N2V_AUTO_FORCE_AT || String(Math.round(CTX_ASSUME * 0.48)), 10);
-const WATCH_MS = 240000;            // 轮询周期
-const REMIND_AGAIN_MS = 25 * 60000; // 同会话提醒冷却
-const FORCE_AFTER_MS = 25 * 60000;  // 硬提醒后仍不交接 → 空闲时自动换代（给足边界收尾时间）
-const SWITCH_COOLDOWN_MS = 60 * 60000; // 换代冷却（1h）
-function readAutoCfg() { try { return JSON.parse(fs.readFileSync(AUTO_CFG_FILE, 'utf-8')); } catch (e) { return { enabled: true }; } }
+const WATCH_MS = 240000;                // 轮询周期
+const SWITCH_COOLDOWN_MS = 60 * 60000;  // 换代冷却（1h）
+/* 🔴 2026-10-20：看门狗**配置化** + 只盯"活跃项目" + 提醒默认只发一次。
+ * 起因（实测事故）：24%/48% 阈值且没有"活跃度"闸门 ⇒ 修好取值后第一跳就把两个**休眠项目**叫醒；
+ *   而提醒文案让 agent 自己调 /api/auto-handoff ⇒ 两个项目各自换代并开跑（用户当天就发现"没在跑的项目也开起来了"）。
+ * 新默认（均在 .auto-handoff.json 里可覆盖）：
+ *   softAt / hardAt        上下文 **50% / 75%**（1M → 500k/750k；env N2V_AUTO_SOFT_AT / N2V_AUTO_FORCE_AT 仍可覆盖）
+ *   activeWithinH = 12     12 小时内有活动（updatedAt）、或正在跑、或该项目有在跑批次 ⇒ 才算"活跃"；休眠项目**静默跳过**
+ *   remindOnce = true      同一会话只提醒一次（上下文档位降到软阈值以下 / 换代后重置），**不再每 25 分钟重复叫醒**
+ *   autoSwitch = true       **自动换代**（用户要求：项目里监测到该交接就自动换，不要只剩手动）；
+ *                          仍要求"活跃 + 硬阈值 + 空闲 + 提醒后等够时间"，休眠项目不会被叫醒
+ *   projects.<名>.enabled=false  单项目静音
+ *   pua: 'auto'           交接指令里的「PUA 接力」块：auto=只有交接单写了 `PUA: on` 才注入；true=总是；false=从不
+ *                         （PUA 的状态存在各会话自己的命令日志里、**不跨会话传递** ⇒ 不落进交接单，换代就丢）
+ *   experts: 'auto'       交接指令里的「专家加载」块：auto/true=写（名单读不出会如实说明）；false=不写
+ *   watchAll: true        **未绑定 n2v 项目的会话也提醒**（2026-10-21 用户问「mcbrain 到阈值了没收到提醒」）：
+ *                         只提醒、**不自动换**（自动换只对绑定的 n2v 项目），每会话每档一次，状态在 `.watch-sessions.json`
+ *   goalPause: true      交接（含看门狗自动换）后**暂停旧代的活动目标**：否则旧代会按 goal 继续自动续跑＝双主人烧 token
+ * 兼容：旧文件只有 `{"enabled":true}` ⇒ 其余取默认。
+ */
+const AUTO_DEFAULTS = {
+  enabled: true,
+  softAt: parseInt(process.env.N2V_AUTO_SOFT_AT || String(Math.round(CTX_ASSUME * 0.5)), 10),
+  hardAt: parseInt(process.env.N2V_AUTO_FORCE_AT || String(Math.round(CTX_ASSUME * 0.75)), 10),
+  activeWithinH: 12,
+  remindOnce: true,
+  autoSwitch: true,
+  autoSwitchAfterMin: 25,
+  pua: 'auto',
+  experts: 'auto',
+  watchAll: true,
+  goalPause: true,
+  projects: {},
+};
+function readAutoCfg() {
+  let raw = {};
+  try { raw = JSON.parse(fs.readFileSync(AUTO_CFG_FILE, 'utf-8')) || {}; } catch (e) { raw = {}; }
+  const cfg = { ...AUTO_DEFAULTS, ...(raw && typeof raw === 'object' ? raw : {}) };
+  if (typeof cfg.enabled !== 'boolean') cfg.enabled = true;
+  cfg.softAt = Math.max(1000, parseInt(cfg.softAt, 10) || AUTO_DEFAULTS.softAt);
+  cfg.hardAt = Math.max(cfg.softAt + 1000, parseInt(cfg.hardAt, 10) || AUTO_DEFAULTS.hardAt);
+  cfg.activeWithinH = Math.max(0, Number(cfg.activeWithinH) || 0);
+  cfg.remindOnce = cfg.remindOnce !== false;
+  cfg.autoSwitch = cfg.autoSwitch === true;
+  cfg.autoSwitchAfterMin = Math.max(1, Number(cfg.autoSwitchAfterMin) || 25);
+  // PUA / 专家块开关：只接受 true|false|'auto' 三种（别把乱写的值当开关）
+  cfg.pua = (cfg.pua === true || cfg.pua === false) ? cfg.pua : 'auto';
+  cfg.experts = (cfg.experts === true || cfg.experts === false) ? cfg.experts : 'auto';
+  cfg.watchAll = cfg.watchAll !== false;
+  cfg.goalPause = cfg.goalPause !== false;
+  if (!cfg.projects || typeof cfg.projects !== 'object') cfg.projects = {};
+  return cfg;
+}
 function saveAutoCfg(c) { fs.writeFileSync(AUTO_CFG_FILE, JSON.stringify(c, null, 1), 'utf-8'); }
+// 有在跑批次的项目（`_watch-batches-status.json` 里 remaining 非空）——长渲染时会话可能空闲，不能只凭 updatedAt 判活跃
+function activeBatchProjects() {
+  const out = new Set();
+  try {
+    const st = JSON.parse(fs.readFileSync(path.join(ROOT, '_watch-batches-status.json'), 'utf-8'));
+    for (const [name, per] of Object.entries((st && st.projects) || {})) {
+      for (const arr of Object.values((per && per.remaining) || {})) {
+        if (Array.isArray(arr) && arr.length) { out.add(name); break; }
+      }
+    }
+  } catch (e) { /* 没有状态文件 = 没有批次 */ }
+  return out;
+}
+// 一次 tick 只拉一次会话列表，供活跃度/运行态判断（每个绑定各拉一次会把 RPC 打爆）
+async function sessionSnapshotMap() {
+  try {
+    const { items } = await dshCall('session.list', {});
+    return new Map((items || []).map((s) => [s.sessionId, s]));
+  } catch (e) { return new Map(); }
+}
 
 async function sessionTokenSum(sessionId) {
+  /* 🔴 2026-11-29 重写（用户报障「自动换代上下文监测有问题」的根因就在这里）：
+   * 旧顺序 = list 快照的 contextPressure → contextBreakdown → **tokenUsage 四项求和**。
+   * 前两者在当前 DSH 的 session/list 里恒为 null ⇒ 每次都落到第三档，而 tokenUsage 是**累计流量**
+   * （cacheRead 每轮累加，实测 2.8M）⇒ /api/session-stats 与看门狗把每个会话都判成 hard ⇒ 误换代。
+   * 新顺序 = list 快照的 contextPressure（便宜，一次 RPC 全量）→ **session/projections 全量投影**（准）→
+   * contextBreakdown 求和 → **-1（未知，跳过）**。绝不拿 tokenUsage 求和冒充压力。 */
   try {
-    const h = await dshCall('session.history', { sessionId }, 8000);
-    const v = (h && h.projections && h.projections.values) || {};
-    const cb = v.contextBreakdown || {};
-    return (cb.systemTokens || 0) + (cb.messageTokens || 0) + (cb.toolsTokens || 0);
-  } catch (e) { return -1; }
+    const v = await sessionListCached(8000);
+    const it = ((v && v.items) || []).find((x) => x.sessionId === sessionId);
+    const vals = (it && it.projections && it.projections.values) || null;
+    const quick = valuesPressure(vals);
+    if (quick >= 0) return quick;
+  } catch (e) { /* 落到精确通道 */ }
+  const full = await sessionProjFull(sessionId);
+  if (full) {
+    const p = pressureOf(full);
+    if (p.tokens >= 0) return p.tokens;
+  }
+  return -1;
+}
+/* list 快照里的压力（只认真压力字段，不做 tokenUsage 兜底） */
+function valuesPressure(vals) {
+  if (!vals) return -1;
+  const cp = vals.contextPressure || {};
+  if (typeof cp.pressureTokens === 'number' && cp.pressureTokens > 0) return cp.pressureTokens;
+  const cb = vals.contextBreakdown || {};
+  const s = (cb.systemTokens || 0) + (cb.messageTokens || 0) + (cb.toolsTokens || 0);
+  return s > 0 ? s : -1;
 }
 async function sessionRunning(sessionId) {
   try {
@@ -455,7 +646,23 @@ async function injectPrompt(sessionId, text) {
     clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
 }
-async function autoSwitchProject(name, reason, dry = false, expectGen = null, expectSessionId = null, force = false) {
+/* 交接后暂停「旧代」的活动目标（2026-10-21 用户：「交接后也不知道关目标」）。
+ * 为什么必须做：goal 是**自动续跑**的授权 —— 换代只改会话名，旧代照样会按目标一轮轮跑下去（双主人、烧 token）。
+ * 通道用插件 v15 的无令牌代理 POST /n2v/session {op:'goal-pause'}：工作台自己的 RPC 可能因令牌失效而 401。 */
+async function goalPauseSession(sessionId) {
+  if (!sessionId) return { ok: false, why: 'no sessionId' };
+  try {
+    const r = await fetch(DSH_WEB + '/n2v/session', {
+      method: 'POST', headers: { 'content-type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ op: 'goal-pause', args: { sessionId } }),
+    });
+    if (!r.ok) return { ok: false, why: 'HTTP ' + r.status + '（插件 v15 未加载？重启 DSH 后可用）' };
+    const j = await r.json().catch(() => null);
+    return j || { ok: false, why: 'bad json' };
+  } catch (e) { return { ok: false, why: String((e && e.message) || e) }; }
+}
+
+async function autoSwitchProject(name, reason, dry = false, expectGen = null, expectSessionId = null, force = false, opts = {}) {
   /* 顺序是有讲究的（2026-09-11 第 4 代修正）：
    *   旧实现 = 归档旧会话 → 建新会话 → 改绑定 → **最后**才投递接手指令。
    *   一旦投递失败（今天就是这么坏的：DSH 0.1.5 改了 RPC 契约 → session/prompt 报 502），
@@ -514,9 +721,49 @@ async function autoSwitchProject(name, reason, dry = false, expectGen = null, ex
     }
   }
   const mainTitle = 'n2v·' + book + '·gen' + (prevGen + 1);
-  const inst = '【自动交接】请接手 novel-to-video 项目：《' + book + '》（目录 ' + ROOT_FWD + '/' + proj + '，第 ' + (prevGen + 1) + ' 代会话' + (reason ? '；原因：' + reason : '') + '）。先读 00-HANDOFF.md 与三个共享库；**再读 00-DECISIONS.md（项目级已决事项与用户原话，只增不删 —— 已定过的事别再问）**；若交接单缺失或陈旧，先核对 project.json 与 bookshelf/raw/_index.json 实际进度再按原计划继续。原第 ' + prevGen + ' 代会话已改名 [#存档] 可回溯。';
+  const baseInst = '【自动交接】请接手 novel-to-video 项目：《' + book + '》（目录 ' + ROOT_FWD + '/' + proj + '，第 ' + (prevGen + 1) + ' 代会话' + (reason ? '；原因：' + reason : '') + '）。先读 00-HANDOFF.md 与三个共享库；**再读 00-DECISIONS.md（项目级已决事项与用户原话，只增不删 —— 已定过的事别再问）**；若交接单缺失或陈旧，先核对 project.json 与 bookshelf/raw/_index.json 实际进度再按原计划继续。原第 ' + prevGen + ' 代会话已改名 [#存档] 可回溯。';
+  /* ---- 交接附加块（2026-10-21）：PUA 接力 + 专家加载 ----
+   * PUA 状态存在各会话自己的命令日志里、不跨会话传递 ⇒ 只有写进交接单（`PUA: on · mode=… · level=…`）才带得走。
+   * 专家块不猜会话工具列表："有 summon_expert 就用原生、没有就用桥" 两种路都写明，由接手方自己看。
+   * 共享实现见 n2v-kit/shared/handoff.mjs（插件侧 n2v_handoff 通用模式用的是同一份）；读不到就少一段话，不阻塞换代。
+   */
+  const cfgNow = readAutoCfg();
+  const puaOpt = opts.pua === undefined ? cfgNow.pua : (opts.pua === 'off' ? false : opts.pua);
+  const expertsOpt = opts.experts === undefined ? cfgNow.experts : (opts.experts === false ? false : true);
+  let mod = null;
+  // ?t= 缓存穿透：handoff.mjs 是**热改**的（PUA/专家块措辞会变），Node 默认按 URL 缓存 ⇒ 改完不重启也不生效。
+  try { mod = await import('file:///D:/dsh/n2v-kit/shared/handoff.mjs?t=' + Date.now()); } catch (e) { mod = null; }
+  const parts = [baseInst];
+  if (mod && puaOpt !== false) {
+    try {
+      const ex = mod.buildHandoffExtras({ dir, puaMode: puaOpt === true ? true : 'auto', expertsMode: false });
+      let puaBlock = ex.puaBlock;
+      // 调用方直接给了状态行（而不是 true/auto）⇒ 当成"外部记录"展开，不必等交接单
+      if (!puaBlock && typeof puaOpt === 'string' && puaOpt !== 'auto') {
+        puaBlock = mod.buildPuaBlock({ found: true, doc: '调用方', raw: puaOpt, on: true, values: {} });
+      }
+      if (puaBlock) parts.push(puaBlock);
+    } catch (e) { console.error('[handoff] PUA 块生成失败（不影响换代）：', e.message); }
+  }
+  if (mod && expertsOpt !== false) {
+    try {
+      let names = [];
+      try {
+        const ag = await import('file:///D:/dsh/n2v-kit/shared/agency.mjs?t=' + Date.now());
+        const env2 = ag.describeEnvironment();
+        names = ((env2.enabled && env2.enabled.items) || []).map((x) => x.name);
+      } catch (e) { names = []; }
+      parts.push(mod.buildExpertBlock(names));
+    } catch (e) { console.error('[handoff] 专家块生成失败（不影响换代）：', e.message); }
+  }
+  parts.push('【目标（goal）】换代只改会话名，**不会停掉旧代的自动续跑**：上一代若有活动目标，它可能还在按目标一轮轮跑。\n'
+    + '· 接手前先确认旧代目标已暂停/完成（本工作台在自动换代后会调 n2v_goal 的同一通道去 pause；失败会在结果里写明）；\n'
+    + '· 要接着推进就由新代续建同一目标（update_goal），**别两代同时跑**；不想推进就 complete/clear 掉。');
+  if (opts.goal) parts.push(String(opts.goal));
+  const inst = parts.filter(Boolean).join('\n');
   if (dry) {
-    return { dry: true, wouldGen: prevGen + 1, wouldTitle: mainTitle, oldSessionId: (old && old.sessionId) || null };
+    // 预览把**最终指令**也回显：交接测试不必真拉会话就能核验指令内容（成本纪律见 §6.5）
+    return { dry: true, wouldGen: prevGen + 1, wouldTitle: mainTitle, oldSessionId: (old && old.sessionId) || null, wouldInstruction: inst, extras: { pua: parts.length > 1 && /【PUA 接力】/.test(inst), experts: /【专家加载】/.test(inst) } };
   }
   const created = await dshCall('session.create', { cwd: dir });
   const sid = created && created.sessionId;
@@ -545,33 +792,92 @@ async function watchdogTick() {
   if (!cfg.enabled) return;
   const binds = readBinds();
   const now = Date.now();
+  const snaps = await sessionSnapshotMap();
+  const batchActive = activeBatchProjects();
   for (const [name, b] of Object.entries(binds)) {
     if (!b || !b.sessionId) continue;
+    if (cfg.projects[name] && cfg.projects[name].enabled === false) continue; // 单项目静音
     if (b.autoAt && now - b.autoAt < SWITCH_COOLDOWN_MS) continue; // 刚切过，冷却
+    const snap = snaps.get(b.sessionId);
+    const running = !!(snap && snap.running);
+    const updatedAt = (snap && snap.updatedAt) || 0;
+    const recent = cfg.activeWithinH > 0 && updatedAt > 0 && (now - updatedAt) < cfg.activeWithinH * 3600 * 1000;
+    const active = running || recent || batchActive.has(name);
+    // 🔴 休眠项目静默跳过：不写账、不提醒、不叫醒（"没在跑的项目被开起来"就是这个闸门缺失导致的）
+    if (!active) continue;
     const sum = await sessionTokenSum(b.sessionId);
-    if (sum < AUTO_SOFT_AT) {
-      if (b.remindAt || b.autoAt) { b.remindAt = 0; b.autoAt = 0; saveBinds(binds); }
+    if (sum < 0) continue;
+    if (sum < cfg.softAt) {
+      if (b.remindAt || b.autoAt || b.remindLevel) { b.remindAt = 0; b.autoAt = 0; b.remindLevel = ''; saveBinds(binds); }
       continue;
     }
-    const hard = sum >= AUTO_FORCE_AT;
-    if (!b.remindAt || (now - b.remindAt > REMIND_AGAIN_MS)) {
+    const hard = sum >= cfg.hardAt;
+    const level = hard ? 'hard' : 'soft';
+    const pct = Math.round((sum / CTX_ASSUME) * 100);
+    // 提醒去重：默认**同一会话同一档只提醒一次**；soft→hard 升档允许再提醒一次（不再每 25 分钟重复叫醒）
+    const shouldRemind = !b.remindAt
+      || (cfg.remindOnce === false && now - b.remindAt > cfg.autoSwitchAfterMin * 60000)
+      || (level === 'hard' && b.remindLevel !== 'hard');
+    if (shouldRemind) {
       b.remindAt = now;
+      b.remindLevel = level;
       saveBinds(binds);
       const tip = hard
-        ? '⚠️ 上下文已达硬阈值（约 ' + Math.round(sum / 1000) + 'k tokens，' + Math.round((sum / CTX_ASSUME) * 100) + '%×' + Math.round(CTX_ASSUME / 1000) + 'k）。请尽快按 novel-to-video 阶段 9 收尾交接：① 沉淀经验并更新 00-HANDOFF.md ② 调用 POST /api/auto-handoff {"name":"' + name + '"}。看门狗将在约 25 分钟后自动换代（避免历史被 compaction 摘要化）。'
-        : 'ℹ️ 上下文达软阈值（约 ' + Math.round(sum / 1000) + 'k tokens，' + Math.round((sum / CTX_ASSUME) * 100) + '%×' + Math.round(CTX_ASSUME / 1000) + 'k）。若正处于试错/探索期（历史多为一次性消耗）或正处任务/集边界，建议主动换代：更新 00-HANDOFF.md 后 POST /api/auto-handoff {"name":"' + name + '"}。若前缀干净且每轮 cacheReadTokens 高（逐段确认等复用场景），可继续用到硬阈值再交接。';
+        ? `⚠️ 上下文已达硬阈值（约 ${Math.round(sum / 1000)}k，${pct}%）。请在本任务边界收尾：更新 00-HANDOFF.md，再用 n2v_handoff（或让用户在聊天框点「交接」）切换；**不要在本代再开新的长任务**。本提醒每会话只发一次，不会重复叫醒。`
+        : `ℹ️ 上下文达软阈值（约 ${Math.round(sum / 1000)}k，${pct}%）。若正处任务/集边界，建议更新 00-HANDOFF.md 后用 n2v_handoff 主动交接；若仍在推进同一件事可忽略本提醒（每会话只提醒一次，不会重复）。`;
       try { await injectPrompt(b.sessionId, tip); } catch (e) { /* next tick */ }
       continue;
     }
-    if (hard && now - b.remindAt > FORCE_AFTER_MS && !(await sessionRunning(b.sessionId))) {
+    // 自动换代：默认关；开启后仍要求"活跃 + 硬阈值 + 空闲 + 提醒后等够时间"
+    if (cfg.autoSwitch && hard && b.remindAt && now - b.remindAt > cfg.autoSwitchAfterMin * 60000 && !running) {
       try {
         // ⚠️ 把"本 tick 看到的代/会话"作为期望值传下去（幂等闸门）：
         //   `await` 之间绑定可能已被另一次切换改掉，传期望值才能让重复的 tick 自己放弃，
         //   而不是在过期快照上再 +1 代（用户实测到的"排队滞后 → 多切一代"就是这么来的）。
-        const r = await autoSwitchProject(name, '看门狗：上下文达硬阈值且提醒后未交接', false, b.gen, b.sessionId);
+        const r = await autoSwitchProject(name, '看门狗：硬阈值+空闲+autoSwitch', false, b.gen, b.sessionId);
         console.log('[watchdog] auto-handoff', name, r && r.skipped ? ('SKIP: ' + r.why) : ('gen=' + r.gen));
+        if (cfg.goalPause && r && r.archivedOld) {
+          const gp = await goalPauseSession(r.archivedOld);
+          console.log('[watchdog] goal-pause', r.archivedOld, gp && gp.ok ? (gp.skipped ? ('SKIP: ' + gp.skipped) : 'paused') : ('FAIL: ' + (gp && (gp.error || gp.why))));
+        }
       } catch (e) { console.error('[watchdog] 切换失败', name, e.message); }
     }
+  }
+  /* ---- watchAll：未绑定 n2v 项目的会话也提醒（2026-10-21） ----
+   * 用户实测：「mcbrain 到阈值了没收到提醒」——根因是看门狗只遍历 `.project-sessions.json` 里的绑定会话。
+   * 纪律：**只提醒、不自动换**（自动换只对绑定项目）；每会话每档一次；跳过空白会话与项目根下的会话。 */
+  if (cfg.watchAll) {
+    const watchFile = path.join(ROOT, '.watch-sessions.json');
+    let store = {};
+    try { store = JSON.parse(fs.readFileSync(watchFile, 'utf-8')) || {}; } catch (e) { store = {}; }
+    const boundIds = new Set(Object.values(binds).map((x) => x && x.sessionId).filter(Boolean));
+    let dirty = false;
+    for (const [id, snap] of snaps) {
+      if (boundIds.has(id) || !snap || snap.blank) continue;
+      if (snap.origin === 'subagent') continue;           // 子代理会话不提醒（它没有对话、也没人会看）
+      if (!snap.cwd) continue;                             // 没 cwd 的会话不提醒
+      const cwd = String(snap.cwd || '');
+      if (cwd.startsWith(ROOT)) continue;              // 项目根下的会话交给绑定逻辑
+      const running = !!snap.running;
+      const updatedAt = snap.updatedAt || 0;
+      const recent = cfg.activeWithinH > 0 && updatedAt > 0 && (now - updatedAt) < cfg.activeWithinH * 3600 * 1000;
+      if (!running && !recent) continue;
+      const sum = await sessionTokenSum(id);
+      if (sum < 0 || sum < cfg.softAt) continue;
+      const level = sum >= cfg.hardAt ? 'hard' : 'soft';
+      const rec = store[id] || {};
+      if (rec.remindAt && rec.level === level) continue;
+      const pct = Math.round((sum / CTX_ASSUME) * 100);
+      const tip = '【n2v 上下文提醒】本会话上下文 ≈ ' + Math.round(sum / 1000) + 'k（' + pct + '%），已过' + (level === 'hard' ? '硬' : '软') + '阈值。\n'
+        + '· 换会话/交接前先处理**目标（goal）**：有活动目标就先 update_goal pause/complete —— 否则旧会话会继续自动续跑（双主人、烧 token）。\n'
+        + '· 换会话可选通用交接：n2v_handoff（先 preview，零副作用）；或收尾后由用户开新会话。\n'
+        + '· 本提醒每个会话每档只发一次；非 n2v 项目会话只提醒、不自动换。';
+      try { await injectPrompt(id, tip); store[id] = { remindAt: now, level, cwd, at: new Date().toISOString() }; dirty = true; }
+      catch (e) { store[id] = { remindAt: 0, level: '', cwd, error: String((e && e.message) || e) }; dirty = true; }
+    }
+    // 清掉 7 天前的记录（文件别无限长）
+    for (const k of Object.keys(store)) { const at = store[k] && store[k].remindAt; if (at && (now - at) > 7 * 24 * 3600 * 1000) { delete store[k]; dirty = true; } }
+    if (dirty) { try { fs.writeFileSync(watchFile, JSON.stringify(store, null, 1), 'utf-8'); } catch (e) { console.error('[watchdog] 写 .watch-sessions.json 失败', e.message); } }
   }
 }
 
@@ -694,14 +1000,12 @@ function appendReviewLog(dir, line) {
    目的：用户在工作台资产矩阵里点 ✅/❌ 并写意见时，确认面板的「我的意见 / 已确认历史」也要能看到，
    两个界面永远同一份数据，不会"我在资产里提了意见，面板没反应"。 */
 const CONFIRM_STATE_FILE = process.env.N2V_CONFIRM_STATE || 'D:\\dsh\\output\\confirm-state.json';
+const CONFIRM_LOCK = CONFIRM_STATE_FILE + '.lock';
 function readConfirmState() {
-  try { return JSON.parse(fs.readFileSync(CONFIRM_STATE_FILE, 'utf-8').replace(/^\uFEFF/, '')); }
-  catch (e) { return { seq: 0, sessions: {} }; }
+  return readStateJson(CONFIRM_STATE_FILE, { seq: 0, sessions: {} });
 }
 function writeConfirmStateAtomic(st) {
-  const tmp = CONFIRM_STATE_FILE + '.tmp' + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(st, null, 2), 'utf-8');
-  fs.renameSync(tmp, CONFIRM_STATE_FILE); // 原子替换：面板每请求都读该文件，避免读到半截 JSON
+  writeJsonAtomic(CONFIRM_STATE_FILE, st);
 }
 function projectNovelTitle(name) {
   try { const j = readJson(path.join(safeProjectDir(name), 'project.json')); return (j && j.project && j.project.novelTitle) || name; }
@@ -709,6 +1013,7 @@ function projectNovelTitle(name) {
 }
 function syncReviewToConfirm({ name, label, text, ok, comment, stage, image, groupId, groupTitle, question }) {
   try {
+    return withLock(CONFIRM_LOCK, () => {
     const binds = readBinds();
     const b = binds[name];
     const sid = (b && b.sessionId) || ('workbench:' + name); // 没绑会话也要留痕（面板按会话分桶）
@@ -740,6 +1045,7 @@ function syncReviewToConfirm({ name, label, text, ok, comment, stage, image, gro
     st.seq = (Number(st.seq) || 0) + 1;
     writeConfirmStateAtomic(st);
     return true;
+    });
   } catch (e) { return false; } // 同步失败不影响工作台本身的确认写入
 }
 function reviewAssetCell({ name, charKind, charId, outfit, cellKey, ok, comment }) {
@@ -947,6 +1253,7 @@ const PAGE = `<!DOCTYPE html>
   <span class="sub">小说→AI漫剧 IDE · 项目根：<span id="rootdir"></span></span>
   <span style="flex:1"></span>
   <button id="btn-gui" title="回到 DSH 对话页（建档/改编在这里进行）">💬 对话页</button>
+  <a href="http://127.0.0.1:8890/" target="_blank" rel="noopener" title="统一服务管理器（起停/同步/日志/快捷方式）" style="color:var(--tx);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:12.5px">🧰 管理器</a>
 </header>
 <div class="wrap">
   <div class="card">
@@ -982,6 +1289,7 @@ const PAGE = `<!DOCTYPE html>
     <div class="row" style="margin-top:8px">
       <div><input id="cfNoteSearch" placeholder="🔎 搜索我的意见（角色名/关键词，如 许飞、发型、画风）——跨会话全量查" style="max-width:none;width:100%"></div>
       <div style="max-width:190px"><button class="mini-btn" id="cfScope" style="margin-top:0">📁 只看最近会话</button></div>
+      <div style="max-width:150px"><button class="mini-btn" id="cfPendingOnly" style="margin-top:0" title="只显示还有未决项的会话，隐藏已确认完的会话">📌 只看未决</button></div>
     </div>
     <div id="cfMyNotes" style="margin-top:10px"></div>
     <div id="cfRecent" style="margin-top:10px"></div>
@@ -1326,7 +1634,7 @@ const PAGE = `<!DOCTYPE html>
     if(just) decided += ' <span class="pill wait">🆕 刚提交</span>';
     var h='<div style="border:1px solid '+(just?'var(--acc)':(it.decided?'var(--line)':'var(--line2)'))+';border-radius:8px;padding:8px;margin:6px 0;background:var(--bg)'+((it.decided&&!just)?';opacity:.72':'')+'">';
     h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:13px">'+cfEsc(it.label)+'</b>'+decided+'</div>';
-    if(it.image) h+='<div style="margin-top:6px"><img src="'+cfEsc(cfImgSrc(it.image))+'" style="max-width:100%;max-height:300px;border-radius:6px;border:1px solid var(--line)" loading="lazy"></div>';
+    if(it.image) h+='<div style="margin-top:6px"><img src="'+cfEsc(cfImgSrc(it.image))+'" style="max-width:100%;max-height:300px;border-radius:6px;border:1px solid var(--line)" loading="lazy" onerror="this.remove()"></div>';
     if(it.text) h+='<details'+(it.decided?'':' open')+' style="margin-top:6px"><summary class="mini" style="cursor:pointer">▸ 说明/正文（'+cfEsc(String(it.text).length)+' 字'+(it.decided?'':'，已展开')+'）</summary><pre class="txt" style="max-height:240px;white-space:pre-wrap;font-size:12px">'+cfEsc(it.text)+'</pre></details>';
     if(it.decided){
       if(just) h+='<div class="mini" style="margin-top:4px;color:'+(it.ok?'var(--ok)':'var(--bad)')+'">✅ 已记录，agent 会照此处理（这条 30 分钟内固定留在最上面，不会被折叠走）</div>';
@@ -1398,6 +1706,19 @@ const PAGE = `<!DOCTYPE html>
   }
   var cfLastKey=''; var cfSessions=null; var cfNoteQuery=''; var cfNotesOpen=false;
   var cfShowAll = (function(){ try{ return localStorage.getItem('n2v-cfscope')==='all'; }catch(e){ return false; } })();
+  var cfPendingOnly = (function(){ try{ return localStorage.getItem('n2v-cf-pending-only')==='1'; }catch(e){ return false; } })();
+  function cfPendingBtn(){
+    var b=document.getElementById('cfPendingOnly'); if(!b) return;
+    b.textContent = cfPendingOnly ? '📌 只看未决（开）' : '📌 只看未决';
+    b.style.borderColor = cfPendingOnly ? 'var(--acc)' : '';
+    b.style.color = cfPendingOnly ? 'var(--acc)' : '';
+  }
+  var cfArchOpen = false, cfSessionCollapsed = {}, cfMoreShown = {}, cfItemsMore = {};
+  function cfArchive(sid, hidden){
+    fetch('/confirm3/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'hidden',sessionId:sid,hidden:hidden})})
+      .then(function(r){return r.json()}).then(function(){ cfLastKey=''; loadConfirms(true); })
+      .catch(function(e){ cfWarn('归档失败：'+e); });
+  }
   function cfScopeBtn(){
     var b=document.getElementById('cfScope'); if(!b) return;
     b.textContent = cfShowAll ? '📁 显示全部会话' : '📁 只看最近会话';
@@ -1458,7 +1779,11 @@ const PAGE = `<!DOCTYPE html>
     if(c.question) h+='<div class="mini" style="margin:4px 0 2px">'+cfEsc(c.question)+'</div>';
     if(sNotes) h+='<div class="mini" style="margin:2px 0 2px;color:var(--acc)">📝 本会话你已提过 '+sNotes+' 条意见（顶部「我的意见」可搜索对照，含上一个会话的）</div>';
     var its=(c.items||[]).slice().sort(function(a,b){return (a.decided?1:0)-(b.decided?1:0)});
-    its.forEach(function(it){ h+=cfItemHtml(sid,c,it); });
+    var lim = cfItemsMore[c.id] ? its.length : 6;
+    its.slice(0,lim).forEach(function(it){ h+=cfItemHtml(sid,c,it); });
+    if(its.length>lim) h+='<button class="mini" data-cf-items="'+cfEsc(c.id)+'" style="margin:4px 0">显示其余 '+(its.length-lim)+' 项（本组共 '+its.length+' 项）</button>';
+    var undecided=its.filter(function(x){return !x.decided}).length;
+    if(undecided>0) h+='<button class="mini" data-cf-bulk="'+cfEsc(sid)+'|'+cfEsc(c.id)+'" style="margin:4px 0 4px 8px">✅ 本组剩余 '+undecided+' 项全部通过</button>';
     return h+'</div>';
   }
   function loadConfirms(force){
@@ -1472,10 +1797,13 @@ const PAGE = `<!DOCTYPE html>
       cfSnapshotDrafts(); // 关键：请求返回后再快照一次，兜住"请求往返期间用户输入的内容"
       var box=$('#cfList'); var sessions=cfSessMap(j.sessions); var pend=0, done=0; var h=''; var keyParts=[];
       // 会话范围：有未决项的会话必显示；其余默认只显示最近 3 个（可切换全部）
+      // 已归档（presence.hidden）单独进"已归档会话"折叠区，不参与主列表。
       var sids = Object.keys(sessions);
-      var withPend=[], others=[];
+      var withPend=[], others=[], archived=[];
       sids.forEach(function(sid){
-        var cs=(sessions[sid]||{}).confirms||[];
+        var s0=sessions[sid]||{};
+        if(s0.presence && s0.presence.hidden){ archived.push(sid); return; }
+        var cs=s0.confirms||[];
         var hasP = cs.some(function(c){ return c.status==='pending' || (c.items||[]).some(function(x){return !x.decided}) });
         // 刚提交过（30 分钟内）的会话：必须留在可见区，否则"最后一项提交完 → 整会话被折叠 → 意见像丢了"
         var hasJustSession = cs.some(function(c){ return (c.items||[]).some(function(x){ return x.decided && cfJustHas(sid,c.id,x.id) }); });
@@ -1484,6 +1812,7 @@ const PAGE = `<!DOCTYPE html>
       others.sort(function(a,b){ return ((sessions[b]||{}).updatedAt||0) - ((sessions[a]||{}).updatedAt||0); });
       var shown = withPend.concat(cfShowAll ? others : others.slice(0,3));
       var hidden = cfShowAll ? [] : others.slice(3);
+      if(cfPendingOnly){ shown = withPend; hidden = []; }
       window.__cfHidden = hidden;
       sids = shown;
       sids.forEach(function(sid){
@@ -1499,20 +1828,46 @@ const PAGE = `<!DOCTYPE html>
           if(c.status==='pending'||open.length>0||hasJust){ pend+=open.length; pendG.push(c); } else { done++; histG.push(c); }
         });
         if(!pendG.length && !histG.length) return;
+        var sTitle = cfEsc(s.title)||('会话 '+cfEsc(String(sid).slice(-12)));
         h+='<div style="border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:14px;background:var(--panel2)">';
-        h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:13.5px">'+(cfEsc(s.title)||('会话 '+cfEsc(String(sid).slice(-12))))+'</b>'
+        h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="font-size:13.5px">'+sTitle+'</b>'
           +(pendG.length?('<span class="pill wait">待确认 '+pendG.length+' 组</span>'):'')
           +(justS?('<span class="pill wait">🆕 你刚提交 '+justS+' 项（意见在下面，30 分钟内固定在这）</span>'):'')
-          +(histG.length?('<span class="pill ok">已确认 '+histG.length+' 组</span>'):'')+'</div>';
-        pendG.forEach(function(c){ h+=cfGroupHtml(sid,c,true,sNotes); });
-        if(histG.length){
-          h+='<details style="margin-top:6px"><summary class="mini" style="cursor:pointer">📚 已确认历史 '+histG.length+' 组（点开可回看每项结果与你的意见，不会消失）</summary>';
-          histG.slice(0,10).forEach(function(c){ h+=cfGroupHtml(sid,c,false,sNotes); });
-          if(histG.length>10) h+='<div class="mini">…更早的 '+(histG.length-10)+' 组已归档（可用右上「☑ 确认大面板」在 DSH 页查看全量）</div>';
-          h+='</details>';
+          +(histG.length?('<span class="pill ok">已确认 '+histG.length+' 组</span>'):'')
+          +'<span style="flex:1"></span>'
+          +'<button class="mini" data-cf-collapse="'+cfEsc(sid)+'" title="收起/展开本会话">'+(cfSessionCollapsed[sid]?'▸ 展开':'▾ 收起')+'</button>'
+          +'<button class="mini" data-cf-arch="'+cfEsc(sid)+'" title="移入「已归档会话」，可随时恢复">🗄 归档</button>'
+          +'</div>';
+        if(cfSessionCollapsed[sid]){
+          h+='<div class="mini" style="margin-top:6px">已收起（'+(pendG.length+histG.length)+' 组；点「▸ 展开」查看）</div>';
+        } else {
+          var lim = cfMoreShown[sid] ? pendG.length : 3;
+          pendG.slice(0,lim).forEach(function(c){ h+=cfGroupHtml(sid,c,true,sNotes); });
+          if(!cfMoreShown[sid] && pendG.length>3) h+='<button class="mini" data-cf-more="'+cfEsc(sid)+'" style="margin:6px 0">显示其余 '+(pendG.length-3)+' 组待确认</button>';
+          if(histG.length){
+            h+='<details style="margin-top:6px"><summary class="mini" style="cursor:pointer">📚 已确认历史 '+histG.length+' 组（点开可回看每项结果与你的意见，不会消失）</summary>';
+            histG.slice(0,10).forEach(function(c){ h+=cfGroupHtml(sid,c,false,sNotes); });
+            if(histG.length>10) h+='<div class="mini">…更早的 '+(histG.length-10)+' 组已归档（可用右上「☑ 确认大面板」在 DSH 页查看全量）</div>';
+            h+='</details>';
+          }
         }
         h+='</div>';
       });
+      // 已归档会话：单独折叠区，可恢复；不参与主列表，避免"一堆待确认一直往下拉"
+      if(archived.length){
+        var aPend=0, aGroups=0;
+        archived.forEach(function(sid){ (sessions[sid].confirms||[]).forEach(function(c){ aGroups++; if((c.items||[]).some(function(x){return !x.decided})) aPend++; }); });
+        h+='<details style="margin-top:8px"><summary class="mini" style="cursor:pointer">📦 已归档会话（'+archived.length+' 个会话 / '+aGroups+' 组确认'+(aPend?(' · 含 '+aPend+' 组未决'):'')+'）—— 点开可恢复</summary>';
+        archived.forEach(function(sid){
+          var s=sessions[sid]||{}; var cs=s.confirms||[];
+          var pg=cs.filter(function(c){ return (c.items||[]).some(function(x){return !x.decided}); }).length;
+          var dg=cs.length-pg;
+          h+='<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)"><span>'+ (cfEsc(s.title)||('会话 '+cfEsc(String(sid).slice(-12)))) +'</span>'
+            +'<span class="pill wait">待确认 '+pg+' 组</span><span class="pill ok">已确认 '+dg+' 组</span>'
+            +'<span style="flex:1"></span><button class="mini" data-cf-restore="'+cfEsc(sid)+'">↩ 恢复</button></div>';
+        });
+        h+='</details>';
+      }
       // 更早的会话：折叠显示（默认收起），避免历史堆积干扰
       if(hidden.length){
         var hiddenPend=0, hiddenGroups=0;
@@ -1521,13 +1876,30 @@ const PAGE = `<!DOCTYPE html>
         if(hiddenPend) h+='<div class="mini" style="color:var(--bad);margin:4px 0">⚠️ 其中还有未决项，建议点「显示全部会话」处理</div>';
         h+='<div class="mini">（已折叠，避免干扰；数据都在，随时可展开）</div></details>';
       }
-      var key=keyParts.join('|')+'#'+pend+'#'+done+'#'+hidden.length;
+      var key=keyParts.join('|')+'#'+pend+'#'+done+'#'+hidden.length+'#'+archived.length+'#'+JSON.stringify(cfSessionCollapsed)+'#'+Object.keys(cfMoreShown).join(',')+'#'+Object.keys(cfItemsMore).join(',')+'#'+(cfPendingOnly?'1':'0');
       cfSessions=sessions; // 缓存供搜索用
       var mn=document.getElementById('cfMyNotes'); if(mn) mn.innerHTML = cfMyNotesHtml(sessions); // 我的意见：每轮刷新
       var rec=document.getElementById('cfRecent'); if(rec) rec.innerHTML = cfRecentHtml(); // 每轮独立刷新，提交后立刻可见
       if(key===cfLastKey){ $('#cfHint').textContent = pend? ('共 '+pend+' 项待确认 · 历史已完成 '+done+' 组') : ('暂无待确认（历史 '+done+' 组）'); return; }
       cfLastKey=key;
       box.innerHTML = (h||'<div class="none">暂无待确认项。agent 提交确认后会出现在这里（每 8 秒自动刷新）。</div>');
+      box.querySelectorAll('[data-cf-arch]').forEach(function(b){ b.onclick=function(){ cfArchive(b.getAttribute('data-cf-arch'),true); }; });
+      box.querySelectorAll('[data-cf-restore]').forEach(function(b){ b.onclick=function(){ cfArchive(b.getAttribute('data-cf-restore'),false); }; });
+      box.querySelectorAll('[data-cf-collapse]').forEach(function(b){ b.onclick=function(){ var sid=b.getAttribute('data-cf-collapse'); cfSessionCollapsed[sid]=!cfSessionCollapsed[sid]; loadConfirms(true); }; });
+      box.querySelectorAll('[data-cf-more]').forEach(function(b){ b.onclick=function(){ cfMoreShown[b.getAttribute('data-cf-more')]=true; loadConfirms(true); }; });
+      box.querySelectorAll('[data-cf-items]').forEach(function(b){ b.onclick=function(){ cfItemsMore[b.getAttribute('data-cf-items')]=true; loadConfirms(true); }; });
+      box.querySelectorAll('[data-cf-bulk]').forEach(function(b){ b.onclick=function(){
+        var raw=b.getAttribute('data-cf-bulk')||''; var ix=raw.indexOf('|'); if(ix<0) return;
+        var sid=raw.slice(0,ix), cid=raw.slice(ix+1);
+        var s=(cfSessions||{})[sid]; var c=s&&(s.confirms||[]).find(function(x){return x.id===cid});
+        var items=((c&&c.items)||[]).filter(function(x){return !x.decided}).map(function(x){return {id:x.id,ok:true}});
+        if(!items.length) return;
+        if(!confirm('本组剩余 '+items.length+' 项全部标记为通过？')) return;
+        b.disabled=true;
+        fetch('/confirm3/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'respond',sessionId:sid,id:cid,items:items,decision:'approve'})})
+          .then(function(r){return r.json()}).then(function(){ cfLastKey=''; loadConfirms(true); })
+          .catch(function(e){ b.disabled=false; cfWarn('批量提交失败：'+e); });
+      }; });
       $('#cfHint').textContent = pend? ('共 '+pend+' 项待确认 · 历史已完成 '+done+' 组') : ('暂无待确认（历史 '+done+' 组）');
       // 草稿：输入即存 localStorage（刷新/重绘不丢），渲染时回填
       box.querySelectorAll('.cf-note').forEach(function(inp){
@@ -1575,6 +1947,8 @@ const PAGE = `<!DOCTYPE html>
   $('#cfReload').onclick=function(){ loadConfirms(true); };
   var csb=document.getElementById('cfScope');
   if(csb){ csb.onclick=function(){ cfShowAll=!cfShowAll; try{ localStorage.setItem('n2v-cfscope', cfShowAll?'all':'recent'); }catch(e){} cfScopeBtn(); cfLastKey=''; loadConfirms(true); }; cfScopeBtn(); }
+  var cpo=document.getElementById('cfPendingOnly');
+  if(cpo){ cpo.onclick=function(){ cfPendingOnly=!cfPendingOnly; try{ localStorage.setItem('n2v-cf-pending-only', cfPendingOnly?'1':'0'); }catch(e){} cfPendingBtn(); cfLastKey=''; loadConfirms(true); }; cfPendingBtn(); }
   var cns=document.getElementById('cfNoteSearch');
   if(cns){ cns.addEventListener('input',function(){ cfNoteQuery=cns.value||''; cfNotesOpen=true; var mn=document.getElementById('cfMyNotes'); if(mn&&cfSessions) mn.innerHTML=cfMyNotesHtml(cfSessions); }); }
   setInterval(loadConfirms, 8000);
@@ -1708,8 +2082,19 @@ const server = http.createServer((req, res) => {
         req.on('end', () => {
           let b = {};
           try { b = JSON.parse(raw); } catch (e) { /* ignore */ }
-          if (typeof b.enabled === 'boolean') { cfg.enabled = b.enabled; saveAutoCfg(cfg); }
-          j(200, cfg);
+          const next = { ...cfg };
+          if (typeof b.enabled === 'boolean') next.enabled = b.enabled;
+          if (typeof b.softAt === 'number') next.softAt = b.softAt;
+          if (typeof b.hardAt === 'number') next.hardAt = b.hardAt;
+          if (typeof b.activeWithinH === 'number') next.activeWithinH = b.activeWithinH;
+          if (typeof b.remindOnce === 'boolean') next.remindOnce = b.remindOnce;
+          if (typeof b.autoSwitch === 'boolean') next.autoSwitch = b.autoSwitch;
+          if (typeof b.autoSwitchAfterMin === 'number') next.autoSwitchAfterMin = b.autoSwitchAfterMin;
+          if (b.pua === true || b.pua === false || b.pua === 'auto') next.pua = b.pua;
+          if (b.experts === true || b.experts === false || b.experts === 'auto') next.experts = b.experts;
+          if (b.projects && typeof b.projects === 'object') next.projects = { ...(next.projects || {}), ...b.projects };
+          saveAutoCfg(next);
+          j(200, readAutoCfg());
         });
         return;
       }
@@ -1734,7 +2119,7 @@ const server = http.createServer((req, res) => {
           j(400, { ok: false, error: '缺少 name：请在 body 里带 {"name":"<项目名>"}。可用项目：' + (avail.join('、') || '(无)') });
           return;
         }
-        autoSwitchProject(b.name, b.reason || 'agent 主动交接', !!b.dry, eg, es, !!b.allowRepeat)
+        autoSwitchProject(b.name, b.reason || 'agent 主动交接', !!b.dry, eg, es, !!b.allowRepeat, { pua: b.pua, experts: b.experts, goal: b.goal })
           .then((r) => j(200, { ok: true, ...r }))
           .catch((e) => j(502, { ok: false, error: e.message }));
       });
@@ -1846,7 +2231,7 @@ function listen(port) {
   });
   server.listen(port, '127.0.0.1', () => {
     console.log('novel-to-video 工作台服务：http://127.0.0.1:' + port + '/  （项目根：' + ROOT + '）');
-    console.log('自动交接看门狗：上下文假设 ' + Math.round(CTX_ASSUME / 1000) + 'k，软阈值 ' + AUTO_SOFT_AT + '（24%）/ 硬阈值 ' + AUTO_FORCE_AT + '（48%）tokens（周期 ' + Math.round(WATCH_MS / 60000) + ' 分钟）' + (readAutoCfg().enabled ? '（开）' : '（关）') + '；harness compaction 在 ' + Math.round(CTX_ASSUME * 0.8 / 1000) + 'k 兜底');
+    console.log('自动交接看门狗：上下文假设 ' + Math.round(CTX_ASSUME / 1000) + 'k，软阈值 ' + readAutoCfg().softAt + ' / 硬阈值 ' + readAutoCfg().hardAt + ' tokens（周期 ' + Math.round(WATCH_MS / 60000) + ' 分钟；activeWithinH=' + readAutoCfg().activeWithinH + '，remindOnce=' + (readAutoCfg().remindOnce ? 'on' : 'off') + '，autoSwitch=' + (readAutoCfg().autoSwitch ? 'on' : 'off') + '）' + (readAutoCfg().enabled ? '（开）' : '（关）') + '；harness compaction 在 ' + Math.round(CTX_ASSUME * 0.8 / 1000) + 'k 兜底');
     setTimeout(watchdogTick, 60000);        // 首轮延后 60s
     setInterval(watchdogTick, WATCH_MS);
   });
