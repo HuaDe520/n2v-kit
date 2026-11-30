@@ -8,11 +8,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BASE = join(HERE, '..'); // 本插件的上层目录（narrative-boost 根）
-const CFG = join(BASE, 'narrative.config.json');
-const BLOCKS = join(BASE, 'prompt-blocks.json');
-const BRIEF = join(BASE, 'subagent-brief.md');
-const LINT_MOD = join(BASE, 'narrative-lint.mjs');
+const BASE = join(HERE, '..'); // 本插件的上层目录
+/* 数据根（2026-11-30 可移植改造）：
+ * - 在 narrative-boost 目录内直接跑（node ./tab-plugin/index.js）⇒ BASE 就是数据根；
+ * - 安装到 <profile>/node_modules/@local/dsh-narrative-boost-tab ⇒ BASE 指向 @local（错），
+ *   此时用 N2V_NB 环境变量指定，或回退到作者本机默认布局。 */
+const NB_ROOT = process.env.N2V_NB || (existsSync(join(BASE, 'narrative.mjs')) ? BASE : 'D:/dsh/narrative-boost');
+const CFG = join(NB_ROOT, 'narrative.config.json');
+const BLOCKS = join(NB_ROOT, 'prompt-blocks.json');
+const BRIEF = join(NB_ROOT, 'subagent-brief.md');
+const LINT_MOD = join(NB_ROOT, 'narrative-lint.mjs');
 const LAYERS = ['hud', 'sceneCard', 'rules', 'lint', 'judge', 'novelForge'];
 const PREFIX = '/api/narrative-boost';
 const HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -142,13 +147,13 @@ function dispatchRule() {
   const head = ac.enabled
     ? `- 触发：一次要产出成段叙事文本时——写/续写章节、台词、旁白、独白、剧本对白、情绪场、剧情段。
 - 不触发：讨论怎么写、查资料、改错别字、分镜表、画面提示词、资产卡、报告、需求文档。
-- 做法：先跑 \`node ${BASE}/narrative.mjs dispatch\`。
+- 做法：先跑 \`node ${NB_ROOT}/narrative.mjs dispatch\`。
   - 回执以 \`DISPATCH: NO-GO\` 开头 → 不派，自己写，守四条保底（情绪不直写 / 台词过抹名测试 / 反清单腔 / 句长不齐）。
   - 回执以 \`DISPATCH: GO\` 开头 → 用 subagent 派一个叙事子代理，把回执里 \`<<<BRIEF\` 与 \`BRIEF>>>\` 之间的文本原样附在任务末尾；模型用回执给的 provider/model。
-- 回来之后：自己跑 \`node ' + BASE + '/narrative-lint.mjs <稿子> --strict\` 复核，把分数与命中项一起汇报；否决项没改掉就退回重写那几段。
+- 回来之后：自己跑 \`node ' + NB_ROOT + '/narrative-lint.mjs <稿子> --strict\` 复核，把分数与命中项一起汇报；否决项没改掉就退回重写那几段。
 - 一次只派一个叙事子代理（并发写同一份稿会互相覆盖）。短稿（<500 字）不派，自己写。
 - 如果你本身就是子代理：不要再往下派，直接按收到的 brief 写，并在结尾回报 lint 分数。`
-    : '- 叙事任务：自动派活已关闭（narrative.config.json → autoDispatch.enabled=false）。要写叙事时自己写，守四条保底：情绪不直写 / 台词过抹名测试 / 反清单腔 / 句长不齐；写完可跑 `node ' + BASE + '/narrative-lint.mjs <稿子> --strict` 自检。';
+    : '- 叙事任务：自动派活已关闭（narrative.config.json → autoDispatch.enabled=false）。要写叙事时自己写，守四条保底：情绪不直写 / 台词过抹名测试 / 反清单腔 / 句长不齐；写完可跑 `node ' + NB_ROOT + '/narrative-lint.mjs <稿子> --strict` 自检。';
   return `═══════════════════════════════════════\n叙事任务（narrative-boost）\n═══════════════════════════════════════\n${head}`;
 }
 
