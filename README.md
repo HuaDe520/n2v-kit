@@ -8,13 +8,39 @@
 改坏了就是永久丢失，出了问题只能靠"记得备份"。
 这个仓库把它们收进一个 git 里，**从此每一次改动都可回溯、可回滚、可 diff**。
 
+## 快速开始（clone 到任意路径都能跑）
+
+前置：Windows + **Node 20+** + 已安装 DeepSeek Harness（DSH 0.1.x，提供 `session/list` 等 RPC）。
+
+```powershell
+git clone https://github.com/HuaDe520/n2v-kit.git D:\src\n2v-kit
+cd D:\src\n2v-kit
+powershell -ExecutionPolicy Bypass -File install.ps1 -Patch
+# 插件是按进程 import 一次的 —— 装完要重启一次 DSH
+node kit.mjs status
+node kit.mjs start workbench
+```
+
+`install.ps1`（纯 ASCII，PS 5.1 兼容）做四件事：
+
+1. 写**用户级**环境变量 `N2V_KIT` / `N2V_PROJECTS` / `N2V_OUTPUT` / `N2V_UI`；
+2. 把 `packages/n2v-kit/plugins/*` 以 junction 挂到 `<profile>\node_modules\@dsh-local\`；
+3. 把四个 skill 挂到 `%USERPROFILE%\.agents\skills\`；
+4. `-Patch` 时把 profile 的 `cordis.patch.yml` 里 n2v-tools 行指向 `index-v18.js`（不传则只打印提示，不动你的配置）。
+
+**路径可移植**：代码里所有本机默认路径（`D:\dsh\...`）都能被上面四个环境变量覆盖；不设就等同作者本机布局。
+`index-v1..v17` 是历史版本，留着可一行回滚；当前生效的是 `index-v18.js`。
+
+**个人画像**：`experience/user-profile.md` 只有模板。真实偏好放
+`experience/user-profile.local.md`（已 gitignore），由你自己维护。
+
 ## 布局
 
 | 目录 | 内容 | 来源（重构前） |
 |---|---|---|
 | [`skills/novel-to-video/`](skills/novel-to-video) | 网文→漫剧改编管线技能（核心 SKILL.md ＋ 8 册 `stages/` ＋ tools/templates/archive） | `~/.agents/skills/novel-to-video` |
 | [`skills/script-to-video/`](skills/script-to-video) | 剧本→分镜→首尾帧→视频技能（核心 ＋ 11 册 `stages/`） | `~/.agents/skills/script-to-video` |
-| [`plugins/`](plugins) | 4 个配套插件（确认面板 host/client、省 token 门控、问询门控） | `~/.dsh/profiles/node_modules/@dsh-local/*` |
+| [`plugins/`](plugins) | **历史快照（只读）**：bundle 化之前的裸插件镜像（见其 README） | `~/.dsh/profiles/node_modules/@dsh-local/*` |
 | [`packages/n2v-kit/`](packages/n2v-kit) | 把上面 4 个插件规范成**一个可安装 bundle**（含 `SWITCH.md` 切换/回滚步骤） | 本代新建 |
 | [`experience/`](experience) | **双层经验仓库**：必读层 ＋ 按动作分册 ＋ 全量存档 ＋ 维护规则 | `D:/dsh/output/experience` |
 
