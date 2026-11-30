@@ -16,9 +16,20 @@
 // - ⚠️ 模板字符串引号三规则保持：JS 字符串一律单引号、HTML 属性双引号、属性值不含引号（safe()）。
 //   ⚠️ 内嵌 JS 内禁止出现反斜杠（模板求值会把 \x 变成裸转义破坏 JS）——反斜杠用 String.fromCharCode(92)。
 //   验证：node --check + _tools/verify-page-html.cjs（求值后编译）。
+
+/* --- 可移植根（2026-11-30）：本机绝对路径一律可被环境变量覆盖 ---
+ * N2V_KIT / N2V_PROJECTS / N2V_OUTPUT / N2V_UI；未设置时回退本机默认（行为与旧版一致）。
+ * install.ps1 写这四个用户级变量 ⇒ clone 到任意路径都能跑。 */
+function n2vRoot(kind) {
+  const d = { kit: 'D:/dsh/n2v-kit', projects: 'D:/dsh/n2v-projects', output: 'D:/dsh/output', ui: 'D:/dsh/script-to-video-ui' }
+  const v = process.env['N2V_' + String(kind).toUpperCase()]
+  return (v && String(v).trim()) || d[kind]
+}
+function n2vUrl(kind, rest) { return 'file://' + (n2vRoot(kind) + rest).replace(/\\/g, '/') }
+
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { withLockAsync } from 'file:///D:/dsh/n2v-kit/shared/state-store.mjs'
-import { featureEnabled } from 'file:///D:/dsh/n2v-kit/shared/features.mjs'
+const { withLockAsync } = await import(n2vUrl('kit', '/shared/state-store.mjs'))
+const { featureEnabled } = await import(n2vUrl('kit', '/shared/features.mjs'))
 
 const STATE_PATH = 'D:\\dsh\\output\\confirm-state.json'
 const FULL = { mode: 'danger-full-access' }

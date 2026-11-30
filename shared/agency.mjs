@@ -19,11 +19,21 @@
  *   `config.enabled` 列表（与 Agency 设置页写的是同一份配置）。
  *   ⚠️ 解析失败一律返回 `{ ok:false }`，**不许**当成"全部启用" —— 那等于绕过用户的启用/禁用选择。
  */
+
+/* --- 可移植根（2026-11-30）：所有本机绝对路径都可被环境变量覆盖 ---
+ * N2V_KIT / N2V_PROJECTS / N2V_OUTPUT / N2V_UI；未设置时回退到本机默认值（行为与旧版完全一致）。
+ * install.ps1 会写入这四个用户级环境变量 ⇒ clone 到任意路径都能跑。 */
+function n2vRoot(kind) {
+  const d = { kit: 'D:/dsh/n2v-kit', projects: 'D:/dsh/n2v-projects', output: 'D:/dsh/output', ui: 'D:/dsh/script-to-video-ui' }
+  const v = process.env['N2V_' + String(kind).toUpperCase()]
+  return (v && String(v).trim()) || d[kind]
+}
+
 import fs from 'node:fs'
 import path from 'node:path'
 
 export const PKG = '@michengai/dsh-agency-agents'
-export const BRIDGE = 'D:/dsh/n2v-kit/tools/expert.mjs'
+export const BRIDGE = n2vRoot('kit') + '/tools/expert.mjs'
 const DEFAULT_HOME = 'C:/Users/Administrator/.dsh'
 
 const exists = (p) => { try { return fs.existsSync(p) } catch { return false } }

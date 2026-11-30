@@ -10,14 +10,24 @@
  * 研究依据见 docs/PREFERENCE-RESEARCH.md：Markdown 即存储、quote 逐字、
  * supersede 不改旧正文、复习排期保护、注入预算。
  */
+
+/* --- 可移植根（2026-11-30）：所有本机绝对路径都可被环境变量覆盖 ---
+ * N2V_KIT / N2V_PROJECTS / N2V_OUTPUT / N2V_UI；未设置时回退到本机默认值（行为与旧版完全一致）。
+ * install.ps1 会写入这四个用户级环境变量 ⇒ clone 到任意路径都能跑。 */
+function n2vRoot(kind) {
+  const d = { kit: 'D:/dsh/n2v-kit', projects: 'D:/dsh/n2v-projects', output: 'D:/dsh/output', ui: 'D:/dsh/script-to-video-ui' }
+  const v = process.env['N2V_' + String(kind).toUpperCase()]
+  return (v && String(v).trim()) || d[kind]
+}
+
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { parsePreferences, appendPreference, PROFILE } from './preferences.mjs';
 
-export const PREFS_ROOT = process.env.N2V_PREFS_ROOT || 'D:/dsh/output/experience/prefs';
+export const PREFS_ROOT = process.env.N2V_PREFS_ROOT || n2vRoot('output') + '/experience/prefs';
 export const PREFS_USER = path.join(PREFS_ROOT, 'user');
-export const INJECT_FILE = process.env.N2V_INJECT_FILE || 'D:/dsh/output/experience/prefs-inject.md';
+export const INJECT_FILE = process.env.N2V_INJECT_FILE || n2vRoot('output') + '/experience/prefs-inject.md';
 const LOCK = path.join(PREFS_ROOT, '.lock');
 const sha = (s) => crypto.createHash('sha256').update(String(s || '')).digest('hex');
 const hash8 = (s) => sha(s).slice(0, 8);

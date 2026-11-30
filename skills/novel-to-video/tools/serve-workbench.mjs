@@ -11,6 +11,17 @@
 // 番茄搜索机制（2026-09-10 实测）：搜索/正文接口均带 a_bogus 签名 →
 //   内部懒启动一个隐身 Edge（CDP），先暖首页种 cookie 再导航搜索页，捕获页面自己发起的
 //   签名搜索响应；书名/简介是 PUA 密文，用 tools/deobfuscate-fanqie.mjs 码表还原。
+
+/* --- 可移植根（2026-11-30）：本机绝对路径一律可被环境变量覆盖 ---
+ * N2V_KIT / N2V_PROJECTS / N2V_OUTPUT / N2V_UI；未设置时回退本机默认（行为与旧版一致）。
+ * install.ps1 写这四个用户级变量 ⇒ clone 到任意路径都能跑。 */
+function n2vRoot(kind) {
+  const d = { kit: 'D:/dsh/n2v-kit', projects: 'D:/dsh/n2v-projects', output: 'D:/dsh/output', ui: 'D:/dsh/script-to-video-ui' }
+  const v = process.env['N2V_' + String(kind).toUpperCase()]
+  return (v && String(v).trim()) || d[kind]
+}
+function n2vUrl(kind, rest) { return 'file://' + (n2vRoot(kind) + rest).replace(/\\/g, '/') }
+
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { pickMode, decodeWithMode } from './deobfuscate-fanqie.mjs';
-import { readJson as readStateJson, writeJsonAtomic, withLock } from 'file:///D:/dsh/n2v-kit/shared/state-store.mjs';
+const { readJson: readStateJson, writeJsonAtomic, withLock } = await import(n2vUrl('kit', '/shared/state-store.mjs'));
 
 const DSH_WEB = process.env.DSH_WEB_URL || 'http://127.0.0.1:3080';
 
@@ -737,7 +748,7 @@ async function autoSwitchProject(name, reason, dry = false, expectGen = null, ex
   const expertsOpt = opts.experts === undefined ? cfgNow.experts : (opts.experts === false ? false : true);
   let mod = null;
   // ?t= 缓存穿透：handoff.mjs 是**热改**的（PUA/专家块措辞会变），Node 默认按 URL 缓存 ⇒ 改完不重启也不生效。
-  try { mod = await import('file:///D:/dsh/n2v-kit/shared/handoff.mjs?t=' + Date.now()); } catch (e) { mod = null; }
+  try { mod = await import(n2vUrl('kit', '/shared/handoff.mjs?t=') + Date.now()); } catch (e) { mod = null; }
   const parts = [baseInst];
   if (mod && puaOpt !== false) {
     try {
@@ -754,7 +765,7 @@ async function autoSwitchProject(name, reason, dry = false, expectGen = null, ex
     try {
       let names = [];
       try {
-        const ag = await import('file:///D:/dsh/n2v-kit/shared/agency.mjs?t=' + Date.now());
+        const ag = await import(n2vUrl('kit', '/shared/agency.mjs?t=') + Date.now());
         const env2 = ag.describeEnvironment();
         names = ((env2.enabled && env2.enabled.items) || []).map((x) => x.name);
       } catch (e) { names = []; }

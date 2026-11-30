@@ -14,4 +14,4 @@
     - id: n2v-tools-ui
       name: '@local/n2v-tools-ui'   # 工具管理器 + 技能宫殿（原生 UI，开关在面板内）
     - id: n2v-tools
-      name: '@dsh-local/n2v-tools/index-v17.js'   # agent 原生工具：服务/看门狗/同步/开关/跨代投递/换代/上下文/GPU/门禁/专家桥 + POST /n2v/manager/ensure（管理器自动拉起，2026-10-25）；v17=2026-11-29 上下文压力改读精确投影（n2v_ctx 不再 0%、generations 不再 null）
+      name: '@dsh-local/n2v-tools/index-v18.js'   # agent 原生工具：服务/看门狗/同步/开关/跨代投递/换代/上下文/GPU/门禁/专家桥 + POST /n2v/manager/ensure（管理器自动拉起，2026-10-25）；v17=2026-11-29 上下文压力改读精确投影（n2v_ctx 不再 0%、generations 不再 null）

@@ -19,25 +19,35 @@
  *  - stop 只认 PID 文件 + 命令行里的入口脚本名；PID 被复用时拒绝杀。
  *  - 状态 = TCP 真连接 + 进程命令行，两个分开报（UP / HUNG / DOWN）。
  */
+
+/* --- 可移植根（2026-11-30）：所有本机绝对路径都可被环境变量覆盖 ---
+ * N2V_KIT / N2V_PROJECTS / N2V_OUTPUT / N2V_UI；未设置时回退到本机默认值（行为与旧版完全一致）。
+ * install.ps1 会写入这四个用户级环境变量 ⇒ clone 到任意路径都能跑。 */
+function n2vRoot(kind) {
+  const d = { kit: 'D:/dsh/n2v-kit', projects: 'D:/dsh/n2v-projects', output: 'D:/dsh/output', ui: 'D:/dsh/script-to-video-ui' }
+  const v = process.env['N2V_' + String(kind).toUpperCase()]
+  return (v && String(v).trim()) || d[kind]
+}
+
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 
-const KIT = 'D:/dsh/n2v-kit';
+const KIT = n2vRoot('kit');
 const RUN = `${KIT}/.run`;
 const NODE = process.execPath;
 const HOME = process.env.USERPROFILE || 'C:/Users/Administrator';
 const STATE = `${RUN}/services.json`;
-const LOGDIR = 'D:/dsh/script-to-video-ui';
+const LOGDIR = n2vRoot('ui');
 
 const SERVICES = {
   workbench: {
     name: 'workbench', port: 8898, kind: 'node',
     desc: 'novel-to-video workbench (8898)',
     script: 'C:/Users/Administrator/.agents/skills/novel-to-video/tools/serve-workbench.mjs',
-    args: ['D:/dsh/n2v-projects', '8898'],
+    args: [n2vRoot('projects'), '8898'],
     log: `${LOGDIR}/n2v-workbench.log`,
     match: 'serve-workbench.mjs',
     health: '/api/projects',
@@ -46,9 +56,9 @@ const SERVICES = {
   workshop: {
     name: 'workshop', port: 8899, kind: 'node',
     desc: 'script-to-video workshop (8899)',
-    script: 'D:/dsh/script-to-video-ui/stv-server.mjs',
+    script: n2vRoot('ui') + '/stv-server.mjs',
     args: [],
-    env: { STV_OUTPUT_ROOT: 'D:/dsh/output' },
+    env: { STV_OUTPUT_ROOT: n2vRoot('output') },
     log: `${LOGDIR}/stv-server.log`,
     match: 'stv-server.mjs',
     health: '/api/ping',
@@ -377,7 +387,7 @@ function ensureVbs() {
 
 function workbenchSync(target) {
   const srcDir = `${KIT}/chain/_workbench`;
-  const projRoot = 'D:/dsh/n2v-projects';
+  const projRoot = n2vRoot('projects');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const names = target && target !== '--all' ? [target] : fs.readdirSync(projRoot).filter((n) => !n.startsWith('.') && fs.existsSync(`${projRoot}/${n}/_workbench`));
   for (const name of names) {
@@ -550,7 +560,7 @@ async function doctor() {
   try {
     const kitB = `${KIT}/chain/_workbench/build-workbench.mjs`;
     const kitT = `${KIT}/chain/_workbench/workbench.template.html`;
-    const projRoot = 'D:/dsh/n2v-projects';
+    const projRoot = n2vRoot('projects');
     for (const name of fs.readdirSync(projRoot)) {
       if (name.startsWith('.')) continue;
       const dir = `${projRoot}/${name}`;

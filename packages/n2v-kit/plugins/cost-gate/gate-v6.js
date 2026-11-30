@@ -49,11 +49,22 @@
 //    本部署常见结局：**ComfyUI（8188）常驻会占 10~18GB**（实测 18.5GB）⇒ 可用内存长期只有 2~3GB，
 //    ④ 会常态报 ❌。这不是插件误报 —— 是提示你要区分「常驻服务」与「跑飞进程」，见下面的提示行。
 
+
+/* --- 可移植根（2026-11-30）：本机绝对路径一律可被环境变量覆盖 ---
+ * N2V_KIT / N2V_PROJECTS / N2V_OUTPUT / N2V_UI；未设置时回退本机默认（行为与旧版一致）。
+ * install.ps1 写这四个用户级变量 ⇒ clone 到任意路径都能跑。 */
+function n2vRoot(kind) {
+  const d = { kit: 'D:/dsh/n2v-kit', projects: 'D:/dsh/n2v-projects', output: 'D:/dsh/output', ui: 'D:/dsh/script-to-video-ui' }
+  const v = process.env['N2V_' + String(kind).toUpperCase()]
+  return (v && String(v).trim()) || d[kind]
+}
+function n2vUrl(kind, rest) { return 'file://' + (n2vRoot(kind) + rest).replace(/\\/g, '/') }
+
 import os from 'node:os'
 import path from 'node:path'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { featureEnabled } from 'file:///D:/dsh/n2v-kit/shared/features.mjs'
+const { featureEnabled } = await import(n2vUrl('kit', '/shared/features.mjs'))
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_SKILL = 'C:\\Users\\Administrator\\.agents\\skills\\novel-to-video\\SKILL.md'

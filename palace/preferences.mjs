@@ -5,11 +5,21 @@
  * 本模块只做：解析成结构化条目（给 UI/检索）+ 受控追加（UI 新增偏好）。
  * 不做 LLM 改写、不搬正文；追加前备份，写入带跨进程锁。
  */
+
+/* --- 可移植根（2026-11-30）：所有本机绝对路径都可被环境变量覆盖 ---
+ * N2V_KIT / N2V_PROJECTS / N2V_OUTPUT / N2V_UI；未设置时回退到本机默认值（行为与旧版完全一致）。
+ * install.ps1 会写入这四个用户级环境变量 ⇒ clone 到任意路径都能跑。 */
+function n2vRoot(kind) {
+  const d = { kit: 'D:/dsh/n2v-kit', projects: 'D:/dsh/n2v-projects', output: 'D:/dsh/output', ui: 'D:/dsh/script-to-video-ui' }
+  const v = process.env['N2V_' + String(kind).toUpperCase()]
+  return (v && String(v).trim()) || d[kind]
+}
+
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { withLock } from '../shared/state-store.mjs';
 
-export const PROFILE = process.env.N2V_USER_PROFILE || 'D:/dsh/output/experience/user-profile.md';
+export const PROFILE = process.env.N2V_USER_PROFILE || n2vRoot('output') + '/experience/user-profile.md';
 const PROFILE_LOCK = PROFILE + '.lock';
 
 const clean = (s) => String(s || '').replace(/[*_`>]/g, '').replace(/\s+/g, ' ').trim();

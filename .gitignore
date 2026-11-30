@@ -24,3 +24,5 @@ confirm-state.json
 manager/_*.png
 manager/**/_*.png
 *.stackdump
+# --- 本地个人记录（2026-11-30：公开前剥离，模板见 experience/user-profile.md）---
+experience/*.local.md

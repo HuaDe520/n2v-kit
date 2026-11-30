@@ -10,13 +10,23 @@
  *   type     = numbered（数字规则，两种写法）| scenes（## 场景）| lookup（查表房，无桩）
  *   shared   = true 的房可被任意宫的路线停靠
  */
+
+/* --- 可移植根（2026-11-30）：所有本机绝对路径都可被环境变量覆盖 ---
+ * N2V_KIT / N2V_PROJECTS / N2V_OUTPUT / N2V_UI；未设置时回退到本机默认值（行为与旧版完全一致）。
+ * install.ps1 会写入这四个用户级环境变量 ⇒ clone 到任意路径都能跑。 */
+function n2vRoot(kind) {
+  const d = { kit: 'D:/dsh/n2v-kit', projects: 'D:/dsh/n2v-projects', output: 'D:/dsh/output', ui: 'D:/dsh/script-to-video-ui' }
+  const v = process.env['N2V_' + String(kind).toUpperCase()]
+  return (v && String(v).trim()) || d[kind]
+}
+
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
-export const EXP = 'D:/dsh/output/experience';
+export const EXP = n2vRoot('output') + '/experience';
 export const SCENE = `${EXP}/by-scene`;
-export const PALACE = 'D:/dsh/n2v-kit/palace';
+export const PALACE = n2vRoot('kit') + '/palace';
 export const CONFIG = {
   domains: {
     stv: { label: 'script-to-video', hall: 'stv-experience.md' },
@@ -58,7 +68,7 @@ export function fileDateOf(stem) {
   if (_fileDateCache.has(stem)) return _fileDateCache.get(stem);
   let d = '';
   try {
-    d = execFileSync('git', ['-C', 'D:/dsh/n2v-kit', 'log', '-1', '--format=%as', '--', `experience/by-scene/${stem}.md`], { encoding: 'utf8' }).trim();
+    d = execFileSync('git', ['-C', n2vRoot('kit'), 'log', '-1', '--format=%as', '--', `experience/by-scene/${stem}.md`], { encoding: 'utf8' }).trim();
   } catch { /* ignore */ }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) {
     try { d = fs.statSync(`${SCENE}/${stem}.md`).mtime.toISOString().slice(0, 10); } catch { d = ''; }

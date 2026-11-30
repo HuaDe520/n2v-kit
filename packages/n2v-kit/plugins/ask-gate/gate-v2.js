@@ -29,10 +29,21 @@
 // ── 规则数据在哪 ────────────────────────────────────────────────────────────
 // 项目根的 `00-DECISIONS.md` 里 `<!-- ASK-GATE-BEGIN -->` 与 `<!-- ASK-GATE-END -->` 之间的 JSON 块。
 // 按 **TTL 重读**（默认 15s）⇒ **改规则不必重启 DSH**；但**改本文件代码必须重启**。
+
+/* --- 可移植根（2026-11-30）：本机绝对路径一律可被环境变量覆盖 ---
+ * N2V_KIT / N2V_PROJECTS / N2V_OUTPUT / N2V_UI；未设置时回退本机默认（行为与旧版一致）。
+ * install.ps1 写这四个用户级变量 ⇒ clone 到任意路径都能跑。 */
+function n2vRoot(kind) {
+  const d = { kit: 'D:/dsh/n2v-kit', projects: 'D:/dsh/n2v-projects', output: 'D:/dsh/output', ui: 'D:/dsh/script-to-video-ui' }
+  const v = process.env['N2V_' + String(kind).toUpperCase()]
+  return (v && String(v).trim()) || d[kind]
+}
+function n2vUrl(kind, rest) { return 'file://' + (n2vRoot(kind) + rest).replace(/\\/g, '/') }
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';   // ⚠️ 规则 40：绝不用 new URL(...).pathname（中文路径会被百分号编码）
-import { featureEnabled } from 'file:///D:/dsh/n2v-kit/shared/features.mjs';
+const { featureEnabled } = await import(n2vUrl('kit', '/shared/features.mjs'));
 
 const VERSION = 'ask-gate-v1';
 const HERE = path.dirname(fileURLToPath(import.meta.url));

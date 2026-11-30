@@ -5,6 +5,16 @@
  * 只做本机回环：状态 / 起停 / 打开 / 日志 / 同步体检 / 快捷方式。
  * 所有动作都转调 `node D:/dsh/n2v-kit/kit.mjs`，避免第二套服务逻辑（双份必漂移）。
  */
+
+/* --- 可移植根（2026-11-30）：所有本机绝对路径都可被环境变量覆盖 ---
+ * N2V_KIT / N2V_PROJECTS / N2V_OUTPUT / N2V_UI；未设置时回退到本机默认值（行为与旧版完全一致）。
+ * install.ps1 会写入这四个用户级环境变量 ⇒ clone 到任意路径都能跑。 */
+function n2vRoot(kind) {
+  const d = { kit: 'D:/dsh/n2v-kit', projects: 'D:/dsh/n2v-projects', output: 'D:/dsh/output', ui: 'D:/dsh/script-to-video-ui' }
+  const v = process.env['N2V_' + String(kind).toUpperCase()]
+  return (v && String(v).trim()) || d[kind]
+}
+
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,17 +25,17 @@ import { ensureMigrated, listRecords, addRecord, reviewRecord, confirmRecord, bu
 import { parseRoom } from '../palace/palace-lib.mjs';
 import { readFeatures, writeFeatures, DEFAULTS as FEATURE_DEFAULTS } from '../shared/features.mjs';
 
-const KIT = 'D:/dsh/n2v-kit';
+const KIT = n2vRoot('kit');
 const KITCLI = `${KIT}/kit.mjs`;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.KIT_MANAGER_PORT || 8890);
 const LOGS = {
-  workbench: 'D:/dsh/script-to-video-ui/n2v-workbench.log',
-  workshop: 'D:/dsh/script-to-video-ui/stv-server.log',
+  workbench: n2vRoot('ui') + '/n2v-workbench.log',
+  workshop: n2vRoot('ui') + '/stv-server.log',
   comfy: 'D:/dsh/comfy-out.log',
   manager: `${KIT}/.run/manager.log`,
   monitor: `${KIT}/.run/monitor.log`,
-  comfywatch: 'D:/dsh/script-to-video-ui/watch-services.log',
+  comfywatch: n2vRoot('ui') + '/watch-services.log',
 };
 
 function runKit(args, timeout = 120000) {
@@ -105,7 +115,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/ping') return json(res, 200, { ok: true, port: PORT });
     if (p === '/api/features' && req.method === 'GET') {
-      return json(res, 200, { ok: true, features: readFeatures(), defaults: FEATURE_DEFAULTS, file: 'D:/dsh/n2v-kit/config/features.json' });
+      return json(res, 200, { ok: true, features: readFeatures(), defaults: FEATURE_DEFAULTS, file: n2vRoot('kit') + '/config/features.json' });
     }
     if (p === '/api/features' && req.method === 'POST') {
       try { const b = await body(req); return json(res, 200, { ok: true, features: writeFeatures(b) }); }
@@ -163,7 +173,7 @@ const server = http.createServer(async (req, res) => {
         ensureMigrated();
         const items = listRecords();
         return json(res, 200, {
-          ok: true, file: USER_PROFILE, root: 'D:/dsh/output/experience/prefs/user',
+          ok: true, file: USER_PROFILE, root: n2vRoot('output') + '/experience/prefs/user',
           sections: [...new Set(items.map((x) => x.section))],
           stats: prefStats(), due: dueRecords(), items,
         });
