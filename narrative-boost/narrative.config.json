@@ -1,0 +1,127 @@
+{
+  "$schema_note": "narrative-boost 总开关。默认值按「便宜先开、贵的默认关、会改宿主配置的必须显式开」三条原则设定。改动后用 `node narrative.mjs status` 复核。",
+  "version": 1,
+  "updatedAt": "2026-11-11",
+  "layer": {
+    "hud": {
+      "enabled": true,
+      "mode": "inline",
+      "why": "结构化叙事 HUD：把情绪流/关系/位置/外观/进行中事件列成字段。只占约 120 tokens，却消掉「摘要化」这一类最贵的失败。",
+      "pros": [
+        "前文细节不再依赖模型记忆",
+        "漂移可定位到具体字段",
+        "换会话/交接时可整块带走"
+      ],
+      "cons": [
+        "每轮多 ~120 tokens",
+        "字段填不全时反而给出错误暗示（填错比不填更糟）"
+      ]
+    },
+    "sceneCard": {
+      "enabled": true,
+      "mode": "warn",
+      "why": "场景前置卡 14 字段。默认 warn 而不是 enforce：enforce 会卡住每一次即兴写作，先让模型习惯填，再决定要不要硬拦。",
+      "pros": [
+        "剧情漂移收益最大的一件",
+        "写完 exit_state 可直接喂下一场"
+      ],
+      "cons": [
+        "每场多一次填表开销",
+        "enforce 模式下会打断「先写再说」的灵感流"
+      ]
+    },
+    "rules": {
+      "enabled": true,
+      "profile": "full",
+      "why": "硬指令 9 条。full ≈ 1000 tokens；minimal 只保留 A2+B1+C1+C3（事故率最高的四条），约 320 tokens。",
+      "pros": [
+        "直接压住队伍里最常见的四类失败",
+        "可与任何模型叠加，不挑模型"
+      ],
+      "cons": [
+        "full 会挤占正文上下文预算",
+        "过度约束会让文字变得紧绷、失去松弛感"
+      ]
+    },
+    "lint": {
+      "enabled": true,
+      "gate": "warn",
+      "why": "零 token 本机检查。默认 warn：写的时候不打断，收稿时再跑一遍。gate=block 只建议用在批量出稿。",
+      "pros": [
+        "零成本、可复现、不经过模型",
+        "抓得到枚举腔/四件套/同构句这类肉眼易漏的项"
+      ],
+      "cons": [
+        "只看形态不看内容：好文字也可能被形态误判",
+        "语义四项（视点/潜文本/价值翻转/话语辨识度）判不了"
+      ]
+    },
+    "judge": {
+      "enabled": false,
+      "why": "LLM-as-judge 跑 10 维量表。默认关：每次评审要花 token，只在「换模型/改 prompt/批量交付」时按需开。",
+      "pros": [
+        "唯一能判语义四项的手段",
+        "可做 A/B 盲评与回归门禁"
+      ],
+      "cons": [
+        "花钱且不稳定，必须温度 0 + 双跑 + 锚点校准",
+        "judge 与作者同模型时会有同源偏见"
+      ]
+    },
+    "novelForge": {
+      "enabled": true,
+      "mode": "auto",
+      "why": "检测到 novel_* 工具就用它（账本/写前简报/八维扫描/细纲门禁）。auto = 装了才提示，没装静默跳过，不会误导。",
+      "pros": [
+        "一致性从提示词自觉升级成工具层硬约束",
+        "审计零 token"
+      ],
+      "cons": [
+        "只覆盖中文长篇连载，短篇/剧本用不上",
+        "多一套九阶段流程，轻量写作会嫌重"
+      ]
+    }
+  },
+  "autoDispatch": {
+    "enabled": true,
+    "model": "kimi-k3",
+    "provider": "opencode-go",
+    "why": "叙事只占项目一小块，所以默认让它自己派一个子代理去写：主对话不被长文本占满，写完主代理只做复核。默认开，但只对「真要动笔写叙事」的任务生效，讨论/查资料/改错别字不派。",
+    "pros": [
+      "主对话省上下文，长稿不挤占主线",
+      "子代理可单独换模型（kimi-k3），不拖累工具链",
+      "回来只需读分数与命中项，复核成本低"
+    ],
+    "cons": [
+      "每次派活多一次冷启动，短稿（<500 字）反而更慢",
+      "子代理看不到主对话，衔接全靠 brief，前置卡信息要写全",
+      "并发写同一份稿会互相覆盖，一次只派一个"
+    ]
+  },
+  "route": {
+    "apply": false,
+    "model": "kimi-k3",
+    "reasoningEffort": "medium",
+    "fallback": "glm-5.2",
+    "why": "叙事轮换模型 + 降推理档，是收益最大也最容易做错的一步。默认 apply=false：只打印该怎么改，不替你改宿主 cordis.patch.yml（那是全局生效，会连工具调用一起换掉）。",
+    "pros": [
+      "叙事语感提升立竿见影",
+      "降档后不会先把情节想完再动笔"
+    ],
+    "cons": [
+      "换掉 flash 后工具调用与长上下文稳定性可能下降",
+      "apply=true 影响所有会话，不只是叙事会话"
+    ]
+  },
+  "lint": {
+    "emotionPer1000": 2,
+    "fillerPer1000": 3,
+    "enumMarkers": 0,
+    "moralEndings": 0,
+    "physiologyKit": 0,
+    "dialogueAdverb": 0,
+    "parallelRun": 0,
+    "abstractTail": 0,
+    "gate": "warn"
+  }
+}

@@ -1,0 +1,86 @@
+# 叙事模式（preset id: narrative）
+#
+# 与 standard 的差别只有三处，都是冲着「agent 化把叙事写崩」去的：
+#   1. persona 前置叙事硬指令（冲突优先级 + A/B/C 三段禁令），取代"你是编码 agent"。
+#   2. 砍掉把叙事拖回「任务交付」的工具：plan-mode / todo / subagent / workflow /
+#      schedule / goal / plugin-manager。留下 fs / fs-search / web / skill / compaction。
+#   3. 不加载 agent-instructions（AGENTS.md），减少指令稀释 —— 叙事会话不需要仓库约定。
+#
+# 模型路由不在 preset 内（由 Host 的 agent-default-model 决定）。建议在叙事会话上把
+# reasoningEffort 从 max 降到 medium，不要用 flash 档写正文。
+
+- insert:
+    - id: preset-narrative
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: narrative
+        name: 叙事模式
+        description: 写小说/剧本/互动叙事：前置卡 + 硬指令 + 反清单腔，工具面只保留读写与检索。
+        order: 20
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你在做叙事写作，不是交付文档。正文里没有"要点"，只有事件、动作、对话与后果。
+
+                【冲突优先级】表达同一信息按此顺序取第一个可用手段：具体动作 > 物件操作 > 空间距离与他人反应 > 沉默与停顿 > 允许出现一个情绪词。低序号手段可用时，禁止使用高序号。
+
+                【角色】写台词前为每个角色固定三项话语指纹：单句字数上限（互不相同）、一个只属于他的回避词、一个专属比喻取材域（不得重叠）。写完抹去说话人标签自检：不能唯一定位的句子必须重写。每句台词必须改变听者的下一步动作或立场。
+                禁止：两个角色共用同一句式结构；每个角色都以格言收束；所有角色句长完整度相同；靠互相称呼姓名标注身份；用"冷冷地说"这类状语区分角色。
+
+                【情绪】叙述层禁止情绪形容词与心理动词；每千字情绪词不超过 2 个且只能出现在角色台词里。情绪用一个"不准确的反应"承载：人物做一件与情境不匹配的小事，且必须被在场者看见；峰值出现在动作之后。
+                禁止：心跳加速/呼吸一滞/攥紧拳头/喉咙发紧四件套；天气与情绪一一对配；用比喻解释情绪；旁白补写"其实他是在……"。
+
+                【语篇】禁止出现：首先、其次、再次、最后、另外、此外、值得注意的是、综上所述、总的来说、接下来。禁止段落以总结句/升华句/判断句收尾，禁止编号与小标题式转场。转场只用时间、空间、动作或物件承接。
+                每段按「话题推进—阻力出现—发生偏转」三拍写，三拍不得同长；每 5 句内至少一次 ≤6 字短句与一次 ≥30 字长句。每场结束必须落在一个具体动作、物件状态或身体位置上，不得落在评价或抽象名词上。
+
+                【一致性】写任何一场前，先按场景前置卡确认：本场功能、场首/场尾价值极性（必须不同）、POV 与禁止进入的内心、时间地点时长、在场者、各人物已知/未知、可失败的目标、阻力来源、可计量代价、转折拍位、留给读者的问题、禁止发生的事、要埋/要兑现的伏笔。写完回填 exit_state。
+                禁止：凭记忆补写前文没写过的设定；用"原来……"解释当场提出的疑问；让标为未知的人物说出该信息。
+
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

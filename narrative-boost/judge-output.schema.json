@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "narrative-boost/judge-output.schema.json",
+  "title": "叙事质量 judge 输出",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["doc_id", "items", "veto", "veto_reason", "total", "needs_human"],
+  "properties": {
+    "doc_id": { "type": "string" },
+    "items": {
+      "type": "array",
+      "minItems": 10,
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "verdict", "score", "quote", "fix_hint"],
+        "properties": {
+          "id": { "type": "integer", "minimum": 1, "maximum": 10 },
+          "verdict": { "enum": ["yes", "no", "na"] },
+          "score": { "type": ["integer", "null"], "enum": [0, 1, 2, 3, null] },
+          "quote": { "type": "string", "maxLength": 40, "description": "必须是原文子串，评测脚本做 substring 校验，不匹配该条作废重跑" },
+          "fix_hint": { "type": "string", "maxLength": 120 }
+        }
+      }
+    },
+    "veto": { "type": "boolean", "description": "第 4 或第 9 项为 0 时为 true" },
+    "veto_reason": { "enum": ["item4", "item9", null] },
+    "total": { "type": "number", "minimum": 0, "maximum": 100 },
+    "needs_human": { "type": "boolean", "description": "双跑不一致或 quote 校验失败时置 true" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "verdict": { "const": "na" } } },
+      "then": { "properties": { "score": { "const": null } } }
+    }
+  ]
+}

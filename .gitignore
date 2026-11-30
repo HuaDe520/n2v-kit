@@ -26,3 +26,7 @@ manager/**/_*.png
 *.stackdump
 # --- 本地个人记录（2026-11-30：公开前剥离，模板见 experience/user-profile.md）---
 experience/*.local.md
+
+# --- narrative-boost：探测样本与 demo 含真实作品正文（2026-11-30 公开前排除）---
+narrative-boost/_demo/
+narrative-boost/_probe-*.md

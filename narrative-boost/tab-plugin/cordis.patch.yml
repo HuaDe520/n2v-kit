@@ -1,0 +1,4 @@
+# narrative-boost 右侧栏 tab（Host 半边：只提供本机 REST 端点；UI 在 client.js）
+- insert:
+    - id: narrative-boost-tab
+      name: '@local/dsh-narrative-boost-tab'

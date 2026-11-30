@@ -34,6 +34,21 @@ node kit.mjs start workbench
 **个人画像**：`experience/user-profile.md` 只有模板。真实偏好放
 `experience/user-profile.local.md`（已 gitignore），由你自己维护。
 
+## 叙事修复技能（narrative-boost）
+
+写叙事文本（章节/台词/独白/情绪场）之前先跑门控，写完再跑零 token 检查：
+
+```powershell
+node <KIT>\narrative-boost\narrative.mjs dispatch          # 回执 GO 才派子代理（附 subagent-brief.md 的段落）
+node <KIT>\narrative-boost\narrative-lint.mjs <稿子> --strict   # 9 项形态检查，两项一票否决
+node <KIT>\narrative-boost\narrative.mjs status            # 看各层开关（hud/sceneCard/rules/lint/judge）
+```
+
+- 目录**自包含**（脚本用自身所在目录推根），可整目录搬走；
+- `preset/`（`@local/dsh-narrative-preset`）是 agent preset 片段：叙事模式砍掉把稿子拖回"任务交付"的工具；
+- `tab-plugin/`（`@local/dsh-narrative-boost-tab`）是可选侧栏面板，按其 `package.json` 的 `dsh.client` 挂载；
+- `_probe-*.md` / `_demo/` 含真实作品正文，**不入库**（.gitignore）。
+
 ## 布局
 
 | 目录 | 内容 | 来源（重构前） |
@@ -43,6 +58,7 @@ node kit.mjs start workbench
 | [`plugins/`](plugins) | **历史快照（只读）**：bundle 化之前的裸插件镜像（见其 README） | `~/.dsh/profiles/node_modules/@dsh-local/*` |
 | [`packages/n2v-kit/`](packages/n2v-kit) | 把上面 4 个插件规范成**一个可安装 bundle**（含 `SWITCH.md` 切换/回滚步骤） | 本代新建 |
 | [`experience/`](experience) | **双层经验仓库**：必读层 ＋ 按动作分册 ＋ 全量存档 ＋ 维护规则 | `D:/dsh/output/experience` |
+| [`narrative-boost/`](narrative-boost) | **叙事修复技能**：dispatch 门控 ＋ `narrative-lint.mjs` 零 token 检查器（9 项形态检查、2 项一票否决）＋ agent preset ＋ 侧栏面板插件 | `~/narrative-boost` |
 
 ## 三个必须知道的约定
 

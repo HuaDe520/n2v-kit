@@ -1,0 +1,38 @@
+# 场景前置卡（写前必填 14 字段，写完回填 exit_state）
+# 缺字段不许开写。字段语义见 narrative-boost/README.md「L1」。
+# 这一件对应 Meta Context HUD 的思路：把会被摘要磨平的定性信息变成结构字段。
+
+scene_id: S03
+function: "让 A 第一次意识到 B 在替她承担代价"          # 删掉本场，后面哪一场会崩
+value_in: 安稳                                        # 场首处境价值
+value_out: 负债                                       # 场尾处境价值，必须与 value_in 不同
+pov:
+  who: A
+  mode: internal_limited                              # internal_limited | external | omniscient
+  forbid: [B 的内心, C 的手机内容]                     # 本场禁止进入谁的内心
+time_place:
+  when: "当晚 22:10"                                  # 距上一场多久（显式写，防时间漂移）
+  where: "修车厂"
+  duration: "25 分钟"
+present:
+  on_stage: [A, B]
+  off_stage_available: [C]                            # 场外但可介入
+  excluded: [D]                                       # 本场明确不出现
+knowledge_matrix:                                     # 全篇信息不对称的唯一真源
+  A: { knows: [B 缺钱], unknown: [B 抵押了车] }
+  B: { knows: [A 不知道], unknown: [C 已报警] }
+pov_goal: "让 B 当面承认车是谁的"                       # 必须能被是/否判定成败
+obstacle: { type: 人物, detail: "B 用玩笑转移话题" }    # 至少一项来自人物，不得全靠环境
+stakes: "A 若问不出来，明天必须坐 C 的车离开，失去独立行动权"   # 可计量，不许写"失去一切"
+turn_beat: { at: "第 4 拍", by: "B 把车钥匙留在桌上", action: "沉默地推过来" }
+hook_out: ["B 为什么要现在交钥匙", "车的登记人是谁"]     # 1-2 个具体问题，不得由旁白提出
+forbidden: [不许告白, 不许出现新角色, 不许解释抵押原因, 不许 C 到场]
+planted: [F-07 钥匙划痕]                              # 本场必须埋下的伏笔 id
+paid: [F-03 修车厂的账本]                             # 本场必须兑现的旧伏笔 id
+exit_state: null                                      # 写完回填，作为下一场的唯一输入
+
+# ---- 写完 30 秒硬校验，任何一项不过即重写本场 ----
+# 1) 翻转校验：value_out 是否真的不同于 value_in？不同是否由 turn_beat 那个动作造成？
+# 2) 禁令校验：forbidden 是否被违反？新引入元素是否超出 present 与 planted？
+# 3) 接口校验：exit_state 能否无歧义填满下一场的 time_place / present / knowledge_matrix？
+#    填不满 = 漂移源，不许进入下一场。
